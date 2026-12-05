@@ -32,6 +32,8 @@ let holeT = 0, clock = 0, last = performance.now(), acc = 0;
 let sinking = -1;                // >= 0 while the ball drops into the cup
 let wallCool = 0;
 let W = 0, H = 0, dpr = 1, K = 1, ox = 0, oy = 0;
+let rot = false, vcx = 0, vcy = 0, bcx = 0, bcy = 0;   // rot: the hole is turned sideways to fit a landscape phone
+let advanceLater: (() => void) | null = null;
 let drag: { sx: number; sy: number; x: number; y: number } | null = null;
 let kbAim = false;
 let pending = 0;                 // timer before the next hole
@@ -48,9 +50,14 @@ function resize() {
 function layout() {
   const b = bounds(hole), pad = 18;
   const top = 64, bottom = 64;
-  K = Math.min((W - 20) / (b.x1 - b.x0 + pad * 2), (H - top - bottom) / (b.y1 - b.y0 + pad * 2));
-  ox = W / 2 - ((b.x0 + b.x1) / 2) * K;
-  oy = top + (H - top - bottom) / 2 - ((b.y0 + b.y1) / 2) * K;
+  const bw = b.x1 - b.x0 + pad * 2, bh = b.y1 - b.y0 + pad * 2;
+  const kUp = Math.min((W - 20) / bw, (H - top - bottom) / bh);
+  const kSide = Math.min((W - 20) / bh, (H - top - bottom) / bw);
+  rot = bh > bw && kSide > kUp * 1.3;   // a tall hole on a wide, short screen: turn it so the cup points right
+  K = rot ? kSide : kUp;
+  bcx = (b.x0 + b.x1) / 2; bcy = (b.y0 + b.y1) / 2;
+  vcx = W / 2; vcy = top + (H - top - bottom) / 2;
+  ox = vcx - bcx * K; oy = vcy - bcy * K;
 }
 addEventListener('resize', resize);
 const dragMax = () => Math.max(110, Math.min(W, H) * 0.3);
@@ -63,7 +70,7 @@ function draw() {
   // little leaf pattern in the background
   g.fillStyle = 'rgba(80, 160, 90, 0.08)';
   for (let i = 0; i < 70; i++) { const x = (i * 137.5) % W, y = (i * 91.3) % H; g.beginPath(); g.ellipse(x, y, 10, 4, i, 0, 7); g.fill(); }
-  g.translate(ox, oy); g.scale(K, K);
+  g.translate(vcx, vcy); if (rot) g.rotate(Math.PI / 2); g.scale(K, K); g.translate(-bcx, -bcy);
   const b = bounds(hole);
   // grass with stripes
   g.save(); poly(hole.outline); g.clip();
@@ -104,9 +111,11 @@ function draw() {
   g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 1.5; g.stroke();
   const near = Math.hypot(ball.x - hole.cup.x, ball.y - hole.cup.y) < 60;
   g.globalAlpha = near ? 0.35 : 1;
-  g.fillStyle = '#f4f1e8'; g.fillRect(hole.cup.x - 1.5, hole.cup.y - 46, 3, 46);
-  g.fillStyle = '#ff5a4a'; g.beginPath(); g.moveTo(hole.cup.x + 1.5, hole.cup.y - 46);
-  g.lineTo(hole.cup.x + 26, hole.cup.y - 39 + Math.sin(clock * 4) * 2); g.lineTo(hole.cup.x + 1.5, hole.cup.y - 32); g.fill();
+  g.save(); g.translate(hole.cup.x, hole.cup.y); if (rot) g.rotate(-Math.PI / 2);   // the flag always stands up on screen
+  g.fillStyle = '#f4f1e8'; g.fillRect(-1.5, -46, 3, 46);
+  g.fillStyle = '#ff5a4a'; g.beginPath(); g.moveTo(1.5, -46);
+  g.lineTo(26, -39 + Math.sin(clock * 4) * 2); g.lineTo(1.5, -32); g.fill();
+  g.restore();
   g.globalAlpha = 1;
   // walls
   g.lineCap = 'round'; g.lineJoin = 'round';
@@ -220,11 +229,14 @@ function holeDone(sunk: boolean) {
   const hb = store.holeBest;
   if (sunk && (!hb[hi] || n < hb[hi])) { hb[hi] = n; store.holeBest = hb; }
   if (mode === 'round') { card.push(n); store.round = card.length < HOLES.length ? card : null; }
-  pending = window.setTimeout(() => {
-    pending = 0;
-    if (state !== 'play') return;
+  const advance = () => {
     if (mode === 'round' && card.length < HOLES.length) loadHole(card.length);
     else showEnd(sunk);
+  };
+  pending = window.setTimeout(() => {
+    if (state === 'paused') { advanceLater = advance; return; }   // finish moving on after Resume
+    pending = 0;
+    if (state === 'play') advance();
   }, 1700);
   hud();
 }
@@ -269,7 +281,7 @@ function startRound(resume = false) {
 }
 function practice(i: number) { mode = 'practice'; card = []; begin(i); }
 function begin(i: number) {
-  clearTimeout(pending); pending = 0;
+  clearTimeout(pending); pending = 0; advanceLater = null;
   state = 'play'; hideAll(); $('hud').hidden = false; setPlaying(true); sfx('start');
   loadHole(i);
 }
@@ -299,13 +311,13 @@ function showEnd(sunk: boolean) {
   show('end');
 }
 function pause() { if (state !== 'play') return; state = 'paused'; drag = null; setPlaying(false); show('paused'); (document.activeElement as HTMLElement | null)?.blur(); }
-function resume() { if (state !== 'paused') return; state = 'play'; hideAll(); setPlaying(true); last = performance.now(); acc = 0; }
+function resume() { if (state !== 'paused') return; state = 'play'; hideAll(); setPlaying(true); last = performance.now(); acc = 0; if (advanceLater) { const a = advanceLater; advanceLater = null; pending = 0; a(); } }
 const OVERLAYS = ['menu', 'holes', 'how', 'paused', 'end'];
 function show(id: string) { for (const o of OVERLAYS) $(o).hidden = o !== id; $(id).querySelector<HTMLElement>('.btn.primary, .level')?.focus({ preventScroll: true }); }
 function hideAll() { for (const o of OVERLAYS) $(o).hidden = true; }
 function syncToggles() { const p = getPrefs(); $('music-btn').setAttribute('aria-pressed', String(p.music)); $('sfx-btn').setAttribute('aria-pressed', String(p.sfx)); }
 function openMenu() {
-  clearTimeout(pending); pending = 0;
+  clearTimeout(pending); pending = 0; advanceLater = null;
   state = 'menu'; setPlaying(false); $('hud').hidden = true; $('hint').hidden = true; drag = null;
   hi = 0; hole = HOLES[0]; segs = segments(hole); layout(); ball = { x: hole.tee.x, y: hole.tee.y, vx: 0, vy: 0, moving: false }; sinking = -1;
   const r = store.round;
@@ -350,7 +362,7 @@ cv.addEventListener('pointermove', e => {
   if (!drag) return;
   drag.x = e.clientX; drag.y = e.clientY;
   const dx = drag.sx - drag.x, dy = drag.sy - drag.y, d = Math.hypot(dx, dy);
-  if (d > 6) { aim = Math.atan2(dx, -dy); power = Math.min(1, d / dragMax()); }
+  if (d > 6) { aim = Math.atan2(dx, -dy) - (rot ? Math.PI / 2 : 0); power = Math.min(1, d / dragMax()); }
 });
 const endDrag = () => {
   if (!drag) return;
@@ -373,7 +385,16 @@ addEventListener('keydown', e => {
   unlock();
   if (e.code === 'Escape' || e.code === 'KeyP') { if (state === 'play') return pause(); if (state === 'paused') return resume(); if (!$('how').hidden || !$('holes').hidden) return openMenu(); }
   if (state !== 'play') { if (state === 'end' && e.code === 'Enter' && document.activeElement === document.body) $('end-primary').click(); return; }
-  if (AIM_KEYS.includes(e.code)) { e.preventDefault(); held.add(e.code); if (!kbAim) { kbAim = true; $('hint').hidden = true; } }
+  if (AIM_KEYS.includes(e.code)) {
+    e.preventDefault(); held.add(e.code); if (!kbAim) { kbAim = true; $('hint').hidden = true; }
+    if (!e.repeat && canShoot()) {   // a quick tap still nudges the aim or power a little
+      const fine = held.has('ShiftLeft') ? 0.3 : 1;
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') aim -= 0.035 * fine;
+      if (e.code === 'ArrowRight' || e.code === 'KeyD') aim += 0.035 * fine;
+      if (e.code === 'ArrowUp' || e.code === 'KeyW') power = Math.min(1, power + 0.04);
+      if (e.code === 'ArrowDown' || e.code === 'KeyS') power = Math.max(0.05, power - 0.04);
+    }
+  }
   if (e.code === 'ShiftLeft') held.add(e.code);
   if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) { e.preventDefault(); if (canShoot()) { kbAim = true; shoot(aim, power); } }
 });
@@ -384,7 +405,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) pause
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});
 (window as unknown as Record<string, unknown>).__golf = {
   get state() { return state; }, get hole() { return hi; }, get ball() { return ball; }, get strokes() { return strokes; }, get card() { return card; },
-  get layout() { return { K, ox, oy, dragMax: dragMax() }; }, get holeT() { return holeT; }, get busy() { return !canShoot(); },
+  get layout() { return { K, ox, oy, rot, dragMax: dragMax() }; }, toScreen: (x: number, y: number) => { const dx = (x - bcx) * K, dy = (y - bcy) * K; return rot ? { x: vcx - dy, y: vcy + dx } : { x: vcx + dx, y: vcy + dy }; }, rotAngle: () => (rot ? Math.PI / 2 : 0), get holeT() { return holeT; }, get busy() { return !canShoot(); },
   bestShot: () => bestShot(hole, ball, holeT), inside: (x: number, y: number) => inside(hole, { x, y }),
 };
 

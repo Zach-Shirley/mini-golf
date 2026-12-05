@@ -1,6 +1,6 @@
 # Mini Golf
 
-**Status: Finished (v1.0, December 2026).** Playable on desktop and phones, installable, plays offline.
+**Status: Finished (v1.1, December 2026).** Playable on desktop and phones, installable, plays offline.
 
 A top-down mini golf game with nine holes. Pull back from the ball, aim and putt it into the cup in as few strokes as you can. The holes have bumpers, sand, water, a hill, a mound and a spinning gate. A computer golfer checks that every hole can be finished within par.
 
@@ -62,6 +62,10 @@ All music and sound effects are synthesised in code with Web Audio (`src/audio.t
   - a full 9-hole round played with real pull-back mouse drags, with the scorecard, best round and per-hole bests saved;
   - the service worker registers;
   - no console errors.
+- A separate AI play-test of the live game played full rounds by mouse, touch and keys, and fired 55 random shots without the ball ever escaping. Fixed in v1.1:
+  - pausing in the moment after sinking froze the hole (the move to the next hole now finishes when you resume);
+  - quick key taps were ignored (each tap now nudges the aim or power);
+  - on a landscape phone the tall holes were tiny, so they now turn sideways to fill the screen.
 - Not tested: real phones and how the music sounds on phone speakers.
 
 ## Known limitations
@@ -69,6 +73,7 @@ All music and sound effects are synthesised in code with Web Audio (`src/audio.t
 - Nine holes only, and the same nine each time.
 - The aim arrow shows direction and power but not the path, so bank shots are judged by eye.
 - No gamepad support.
+- Getting through the spinner gate is partly about timing.
 
 ## Story
 
