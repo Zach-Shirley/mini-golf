@@ -1,0 +1,393 @@
+import './style.css';
+import { BALL_R, CUP_R, HOLES, MAX_SPEED, MAX_STROKES, STEP, TOTAL_PAR, WALL_T, bestShot, bounds, inside, scoreName, segments, spinnerSeg, stepBall, type Ball, type Hole, type Seg } from './engine';
+import { getPrefs, setMusic, setPlaying, setSfx, sfx, unlock } from './audio';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const cv = $<HTMLCanvasElement>('scene');
+const g = cv.getContext('2d')!;
+const KEY = 'mini-golf';
+const readArr = (k: string): number[] => { try { const v = JSON.parse(localStorage.getItem(`${KEY}.${k}`) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+const store = {
+  get bestRound() { return Number(localStorage.getItem(`${KEY}.best`)) || 0; },
+  set bestRound(v: number) { localStorage.setItem(`${KEY}.best`, String(v)); },
+  get holeBest() { return readArr('holeBest'); },
+  set holeBest(v: number[]) { localStorage.setItem(`${KEY}.holeBest`, JSON.stringify(v)); },
+  get round(): number[] | null { const r = readArr('round'); return r.length && r.length < HOLES.length ? r : null; },
+  set round(v: number[] | null) { if (v) localStorage.setItem(`${KEY}.round`, JSON.stringify(v)); else localStorage.removeItem(`${KEY}.round`); },
+};
+
+type State = 'menu' | 'play' | 'paused' | 'end';
+type Mode = 'round' | 'practice';
+let state = 'menu' as State;
+let mode = 'round' as Mode;
+let hi = 0;                      // hole index
+let hole: Hole = HOLES[0];
+let segs: Seg[] = segments(hole);
+let ball: Ball = { x: 0, y: 0, vx: 0, vy: 0, moving: false };
+let strokes = 0;
+let card: number[] = [];         // strokes per finished hole this round
+let lastRest = { x: 0, y: 0 };
+let aim = 0, power = 0.5;
+let holeT = 0, clock = 0, last = performance.now(), acc = 0;
+let sinking = -1;                // >= 0 while the ball drops into the cup
+let wallCool = 0;
+let W = 0, H = 0, dpr = 1, K = 1, ox = 0, oy = 0;
+let drag: { sx: number; sy: number; x: number; y: number } | null = null;
+let kbAim = false;
+let pending = 0;                 // timer before the next hole
+const flash = new Map<number, number>();
+const trail: { x: number; y: number }[] = [];
+const splash: { x: number; y: number; t: number }[] = [];
+
+function resize() {
+  dpr = Math.min(2, devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.width = `${W}px`; cv.style.height = `${H}px`;
+  layout();
+}
+function layout() {
+  const b = bounds(hole), pad = 18;
+  const top = 64, bottom = 64;
+  K = Math.min((W - 20) / (b.x1 - b.x0 + pad * 2), (H - top - bottom) / (b.y1 - b.y0 + pad * 2));
+  ox = W / 2 - ((b.x0 + b.x1) / 2) * K;
+  oy = top + (H - top - bottom) / 2 - ((b.y0 + b.y1) / 2) * K;
+}
+addEventListener('resize', resize);
+const dragMax = () => Math.max(110, Math.min(W, H) * 0.3);
+
+// ---------- drawing ----------
+function poly(pts: [number, number][]) { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); }
+function draw() {
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#0c2016'; g.fillRect(0, 0, W, H);
+  // little leaf pattern in the background
+  g.fillStyle = 'rgba(80, 160, 90, 0.08)';
+  for (let i = 0; i < 70; i++) { const x = (i * 137.5) % W, y = (i * 91.3) % H; g.beginPath(); g.ellipse(x, y, 10, 4, i, 0, 7); g.fill(); }
+  g.translate(ox, oy); g.scale(K, K);
+  const b = bounds(hole);
+  // grass with stripes
+  g.save(); poly(hole.outline); g.clip();
+  g.fillStyle = '#3fae5a'; g.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+  g.fillStyle = '#46b862';
+  for (let y = b.y0; y < b.y1; y += 40) g.fillRect(b.x0, y, b.x1 - b.x0, 20);
+  for (const z of hole.zones || []) {
+    if (z.kind === 'mound') {
+      const gr = g.createRadialGradient(z.cx, z.cy, 0, z.cx, z.cy, z.rad);
+      gr.addColorStop(0, 'rgba(190,255,170,0.55)'); gr.addColorStop(1, 'rgba(190,255,170,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(z.cx, z.cy, z.rad, 0, 7); g.fill();
+      g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 2;
+      for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4 + clock * 0.2, r0 = z.rad * 0.45 + ((clock * 18) % 20); chevron(z.cx + Math.cos(a) * r0, z.cy + Math.sin(a) * r0, Math.cos(a), Math.sin(a)); }
+      continue;
+    }
+    const [x0, y0, x1, y1] = z.r;
+    if (z.kind === 'sand') {
+      g.fillStyle = '#e9d59a'; roundRect(x0, y0, x1 - x0, y1 - y0, 14); g.fill();
+      g.fillStyle = 'rgba(160,120,60,0.35)';
+      for (let i = 0; i < (x1 - x0) * (y1 - y0) / 140; i++) g.fillRect(x0 + ((i * 37) % (x1 - x0)), y0 + ((i * 53) % (y1 - y0)), 2, 2);
+    } else if (z.kind === 'water') {
+      g.fillStyle = '#2f86d0'; roundRect(x0, y0, x1 - x0, y1 - y0, 10); g.fill();
+      g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 2;
+      for (let y = y0 + 12; y < y1 - 6; y += 16) { g.beginPath(); for (let x = x0 + 6; x <= x1 - 6; x += 4) g.lineTo(x, y + Math.sin(x * 0.12 + clock * 3) * 2.5); g.stroke(); }
+    } else {
+      g.fillStyle = 'rgba(20, 80, 30, 0.25)'; g.fillRect(x0, y0, x1 - x0, y1 - y0);
+      const zx = z.ax ?? 0, zy = z.ay ?? 0, len = Math.hypot(zx, zy) || 1, dx = zx / len, dy = zy / len;
+      g.strokeStyle = 'rgba(255,255,255,0.45)'; g.lineWidth = 2.5;
+      const off = (clock * 20) % 40;
+      for (let y = y0 + 20; y < y1; y += 40) for (let x = x0 + 25; x < x1; x += 50) chevron(x + dx * (off - 20), y + dy * (off - 20), dx, dy);
+    }
+  }
+  g.restore();
+  // tee mat
+  g.fillStyle = 'rgba(255,255,255,0.18)'; roundRect(hole.tee.x - 16, hole.tee.y - 10, 32, 20, 5); g.fill();
+  // cup and flag
+  g.fillStyle = '#0a1a10'; g.beginPath(); g.arc(hole.cup.x, hole.cup.y, CUP_R, 0, 7); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 1.5; g.stroke();
+  const near = Math.hypot(ball.x - hole.cup.x, ball.y - hole.cup.y) < 60;
+  g.globalAlpha = near ? 0.35 : 1;
+  g.fillStyle = '#f4f1e8'; g.fillRect(hole.cup.x - 1.5, hole.cup.y - 46, 3, 46);
+  g.fillStyle = '#ff5a4a'; g.beginPath(); g.moveTo(hole.cup.x + 1.5, hole.cup.y - 46);
+  g.lineTo(hole.cup.x + 26, hole.cup.y - 39 + Math.sin(clock * 4) * 2); g.lineTo(hole.cup.x + 1.5, hole.cup.y - 32); g.fill();
+  g.globalAlpha = 1;
+  // walls
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  const drawWalls = (color: string, w: number, dy: number) => {
+    g.strokeStyle = color; g.lineWidth = w;
+    poly(hole.outline.map(([x, y]) => [x, y + dy] as [number, number])); g.stroke();
+    for (const [x0, y0, x1, y1] of hole.walls || []) { g.beginPath(); g.moveTo(x0, y0 + dy); g.lineTo(x1, y1 + dy); g.stroke(); }
+  };
+  drawWalls('rgba(0,0,0,0.25)', WALL_T, 3);
+  drawWalls('#8a5a32', WALL_T, 0);
+  drawWalls('#b07a48', 2.5, -1.5);
+  // bumpers
+  (hole.bumpers || []).forEach((bp, i) => {
+    const f = flash.get(i) || 0, r = bp.r + f * 3;
+    g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath(); g.arc(bp.x, bp.y + 3, r, 0, 7); g.fill();
+    g.fillStyle = f > 0 ? '#ffd166' : '#e8443a'; g.beginPath(); g.arc(bp.x, bp.y, r, 0, 7); g.fill();
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(bp.x, bp.y, r * 0.62, 0, 7); g.fill();
+    g.fillStyle = f > 0 ? '#ffd166' : '#e8443a'; g.beginPath(); g.arc(bp.x, bp.y, r * 0.32, 0, 7); g.fill();
+  });
+  // spinner
+  if (hole.spinner) {
+    const [x0, y0, x1, y1] = spinnerSeg(hole.spinner, holeT);
+    g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = WALL_T; g.beginPath(); g.moveTo(x0, y0 + 3); g.lineTo(x1, y1 + 3); g.stroke();
+    g.strokeStyle = '#4aa3ff'; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    g.fillStyle = '#ffd166'; g.beginPath(); g.arc(hole.spinner.cx, hole.spinner.cy, 6, 0, 7); g.fill();
+  }
+  // splashes
+  for (const s of splash) { g.strokeStyle = `rgba(255,255,255,${Math.max(0, 1 - s.t)})`; g.lineWidth = 2; g.beginPath(); g.arc(s.x, s.y, 4 + s.t * 22, 0, 7); g.stroke(); }
+  // aim guide
+  if (state === 'play' && !ball.moving && sinking < 0 && !pending && (drag || kbAim)) {
+    const len = 30 + power * 130, dx = Math.sin(aim), dy = -Math.cos(aim);
+    g.strokeStyle = `rgba(255,255,255,${0.5 + power * 0.4})`; g.lineWidth = 3; g.setLineDash([2, 9]);
+    g.beginPath(); g.moveTo(ball.x + dx * 12, ball.y + dy * 12); g.lineTo(ball.x + dx * len, ball.y + dy * len); g.stroke(); g.setLineDash([]);
+    const ex = ball.x + dx * len, ey = ball.y + dy * len;
+    g.fillStyle = power > 0.8 ? '#ff6a4a' : power > 0.5 ? '#ffd166' : '#b6f27a';
+    g.beginPath(); g.moveTo(ex + dx * 8, ey + dy * 8); g.lineTo(ex - dy * 6, ey + dx * 6); g.lineTo(ex + dy * 6, ey - dx * 6); g.fill();
+  }
+  // trail and ball
+  for (let i = 0; i < trail.length; i++) { g.fillStyle = `rgba(255,255,255,${(i / trail.length) * 0.25})`; g.beginPath(); g.arc(trail[i].x, trail[i].y, BALL_R * 0.7, 0, 7); g.fill(); }
+  const s = sinking >= 0 ? Math.max(0.15, 1 - sinking * 2.2) : 1;
+  if (s > 0.15 || sinking < 0) {
+    g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath(); g.arc(ball.x + 2, ball.y + 3, BALL_R * s, 0, 7); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(ball.x, ball.y, BALL_R * s, 0, 7); g.fill();
+    g.fillStyle = '#dfe6e3'; g.beginPath(); g.arc(ball.x + 1.5 * s, ball.y + 1.5 * s, BALL_R * 0.55 * s, 0, 7); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(ball.x - 2 * s, ball.y - 2 * s, BALL_R * 0.35 * s, 0, 7); g.fill();
+  }
+}
+function chevron(x: number, y: number, dx: number, dy: number) {
+  const px = -dy, py = dx;
+  g.beginPath(); g.moveTo(x - dx * 5 + px * 6, y - dy * 5 + py * 6); g.lineTo(x + dx * 3, y + dy * 3); g.lineTo(x - dx * 5 - px * 6, y - dy * 5 - py * 6); g.stroke();
+}
+function roundRect(x: number, y: number, w: number, h: number, r: number) {
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+
+// ---------- loop ----------
+function frame(now: number) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; clock += dt;
+  if (state === 'play') {
+    acc += dt;
+    while (acc >= STEP) {
+      acc -= STEP; holeT += STEP;
+      if (ball.moving && sinking < 0) {
+        const end = stepBall(hole, segs, ball, holeT, onEvent);
+        if (end) shotEnded(end.kind);
+      }
+    }
+    if (ball.moving) { trail.push({ x: ball.x, y: ball.y }); if (trail.length > 10) trail.shift(); } else if (trail.length) trail.shift();
+    if (sinking >= 0) { sinking += dt; ball.x += (hole.cup.x - ball.x) * 0.3; ball.y += (hole.cup.y - ball.y) * 0.3; }
+    if (kbAim && !ball.moving && sinking < 0) keyAim(dt);
+  }
+  wallCool = Math.max(0, wallCool - dt);
+  for (const [k, v] of flash) { const n = v - dt * 4; if (n <= 0) flash.delete(k); else flash.set(k, n); }
+  for (const s of splash) s.t += dt * 1.5;
+  while (splash.length && splash[0].t > 1) splash.shift();
+  const pw = $('power');
+  pw.hidden = !(state === 'play' && (drag || kbAim) && !ball.moving && sinking < 0 && !pending);
+  (pw.firstElementChild as HTMLElement).style.width = `${power * 100}%`;
+  draw();
+  requestAnimationFrame(frame);
+}
+function onEvent(e: string, p: number) {
+  if (e === 'wall' && p > 25 && wallCool <= 0) { sfx('wall', p); wallCool = 0.06; }
+  if (e === 'bumper') { sfx('bumper'); (hole.bumpers || []).forEach((bp, i) => { if (Math.hypot(ball.x - bp.x, ball.y - bp.y) < bp.r + BALL_R + 2) flash.set(i, 1); }); }
+  if (e === 'lip') sfx('lip');
+}
+function shotEnded(kind: 'sunk' | 'water' | 'rest') {
+  if (kind === 'water') {
+    sfx('water'); splash.push({ x: ball.x, y: ball.y, t: 0 });
+    strokes++; hud(); banner('Splash! +1');
+    ball = { x: lastRest.x, y: lastRest.y, vx: 0, vy: 0, moving: false };
+    trail.length = 0;
+    if (strokes >= MAX_STROKES) holeDone(false);
+    return;
+  }
+  if (kind === 'sunk') {
+    ball.moving = false; sinking = 0; sfx('cup');
+    const name = scoreName(strokes, hole.par);
+    banner(name);
+    if (strokes < hole.par) setTimeout(() => sfx('great'), 350);
+    holeDone(true);
+    return;
+  }
+  lastRest = { x: ball.x, y: ball.y };
+  if (strokes >= MAX_STROKES) { banner('Picked up'); holeDone(false); return; }
+  aim = aimAtCup();
+  hint();
+}
+function holeDone(sunk: boolean) {
+  const n = Math.min(strokes, MAX_STROKES);
+  const hb = store.holeBest;
+  if (sunk && (!hb[hi] || n < hb[hi])) { hb[hi] = n; store.holeBest = hb; }
+  if (mode === 'round') { card.push(n); store.round = card.length < HOLES.length ? card : null; }
+  pending = window.setTimeout(() => {
+    pending = 0;
+    if (state !== 'play') return;
+    if (mode === 'round' && card.length < HOLES.length) loadHole(card.length);
+    else showEnd(sunk);
+  }, 1700);
+  hud();
+}
+function aimAtCup() { return Math.atan2(hole.cup.x - ball.x, -(hole.cup.y - ball.y)); }
+function shoot(a: number, p: number) {
+  if (state !== 'play' || ball.moving || sinking >= 0 || pending) return;
+  p = Math.max(0.05, Math.min(1, p));
+  aim = a; power = p;
+  lastRest = { x: ball.x, y: ball.y };
+  ball.vx = Math.sin(a) * p * MAX_SPEED; ball.vy = -Math.cos(a) * p * MAX_SPEED; ball.moving = true;
+  strokes++; sfx('putt', p); hud(); $('hint').hidden = true;
+}
+function hud() {
+  $('h-hole').textContent = mode === 'round' ? `${hi + 1}/${HOLES.length}` : String(hi + 1);
+  $('h-par').textContent = String(hole.par);
+  $('h-strokes').textContent = String(strokes);
+  const tot = $('p-total');
+  tot.hidden = mode !== 'round';
+  const played = card.reduce((a, b) => a + b, 0), parSoFar = HOLES.slice(0, card.length).reduce((a, h) => a + h.par, 0), d = played - parSoFar;
+  $('h-total').textContent = d === 0 ? 'E' : d > 0 ? `+${d}` : String(d);
+  tot.classList.toggle('under', d < 0); tot.classList.toggle('over', d > 0);
+}
+function banner(text: string) { const b = $('banner'); b.textContent = text; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show'); }
+function hint() {
+  const h = $('hint');
+  if (strokes === 0 && hi === 0) { h.textContent = matchMedia('(pointer: coarse)').matches ? 'Pull back from the ball and let go' : 'Drag back from the ball and let go (or ← → ↑ ↓ Space)'; h.hidden = false; }
+  else h.hidden = true;
+}
+
+// ---------- states ----------
+function loadHole(i: number) {
+  hi = i; hole = HOLES[i]; segs = segments(hole); layout();
+  ball = { x: hole.tee.x, y: hole.tee.y, vx: 0, vy: 0, moving: false };
+  lastRest = { ...hole.tee }; strokes = 0; holeT = 0; acc = 0; sinking = -1; trail.length = 0; drag = null;
+  aim = aimAtCup(); power = 0.5;
+  hud(); hint();
+  banner(`Hole ${i + 1}: ${hole.name}`);
+}
+function startRound(resume = false) {
+  mode = 'round'; card = resume ? store.round || [] : []; store.round = card.length ? card : null;
+  begin(card.length);
+}
+function practice(i: number) { mode = 'practice'; card = []; begin(i); }
+function begin(i: number) {
+  clearTimeout(pending); pending = 0;
+  state = 'play'; hideAll(); $('hud').hidden = false; setPlaying(true); sfx('start');
+  loadHole(i);
+}
+function showEnd(sunk: boolean) {
+  state = 'end'; setPlaying(false); $('hud').hidden = true; $('hint').hidden = true; drag = null;
+  const card2 = $('end-card');
+  if (mode === 'round') {
+    const total = card.reduce((a, b) => a + b, 0), d = total - TOTAL_PAR, prev = store.bestRound, record = !prev || total < prev;
+    if (record) store.bestRound = total;
+    store.round = null;
+    $('end-title').textContent = 'Round done!';
+    $('end-score').textContent = `${total}`;
+    $('end-text').textContent = `${d === 0 ? 'Level with par' : d < 0 ? `${-d} under par` : `${d} over par`} (par ${TOTAL_PAR}).` + (record && prev ? ` New best round (was ${prev})!` : record ? ' Your first round!' : ` Best round: ${prev}.`);
+    card2.innerHTML = `<table class="card"><tr><th>Hole</th>${HOLES.map((_, i) => `<th>${i + 1}</th>`).join('')}<th>Tot</th></tr>
+      <tr><td>Par</td>${HOLES.map(h => `<td>${h.par}</td>`).join('')}<td>${TOTAL_PAR}</td></tr>
+      <tr class="tot"><td>You</td>${card.map((n, i) => `<td class="${n < HOLES[i].par ? 'u' : n > HOLES[i].par ? 'o' : 'e'}">${n}</td>`).join('')}<td>${total}</td></tr></table>`;
+    $('end-primary').textContent = 'Play again';
+    $('end-secondary').textContent = 'Menu';
+  } else {
+    $('end-title').textContent = `Hole ${hi + 1}: ${hole.name}`;
+    $('end-score').textContent = sunk ? `${strokes}` : '—';
+    $('end-text').textContent = sunk ? `${scoreName(strokes, hole.par)} (par ${hole.par}). Best: ${store.holeBest[hi]}.` : `Picked up after ${MAX_STROKES} strokes. Par is ${hole.par}.`;
+    card2.innerHTML = '';
+    $('end-primary').textContent = 'Try again';
+    $('end-secondary').textContent = hi < HOLES.length - 1 ? 'Next hole' : 'Holes';
+  }
+  show('end');
+}
+function pause() { if (state !== 'play') return; state = 'paused'; drag = null; setPlaying(false); show('paused'); (document.activeElement as HTMLElement | null)?.blur(); }
+function resume() { if (state !== 'paused') return; state = 'play'; hideAll(); setPlaying(true); last = performance.now(); acc = 0; }
+const OVERLAYS = ['menu', 'holes', 'how', 'paused', 'end'];
+function show(id: string) { for (const o of OVERLAYS) $(o).hidden = o !== id; $(id).querySelector<HTMLElement>('.btn.primary, .level')?.focus({ preventScroll: true }); }
+function hideAll() { for (const o of OVERLAYS) $(o).hidden = true; }
+function syncToggles() { const p = getPrefs(); $('music-btn').setAttribute('aria-pressed', String(p.music)); $('sfx-btn').setAttribute('aria-pressed', String(p.sfx)); }
+function openMenu() {
+  clearTimeout(pending); pending = 0;
+  state = 'menu'; setPlaying(false); $('hud').hidden = true; $('hint').hidden = true; drag = null;
+  hi = 0; hole = HOLES[0]; segs = segments(hole); layout(); ball = { x: hole.tee.x, y: hole.tee.y, vx: 0, vy: 0, moving: false }; sinking = -1;
+  const r = store.round;
+  $('continue').hidden = !r;
+  if (r) $('continue').textContent = `Continue round (hole ${r.length + 1})`;
+  const best = store.bestRound, hb = store.holeBest.filter(Boolean).length;
+  $('records').textContent = best ? `Best round: ${best} (par ${TOTAL_PAR})` : hb ? `${hb} holes practised` : '';
+  syncToggles(); show('menu');
+}
+function openHoles() {
+  const hb = store.holeBest;
+  $('hole-grid').innerHTML = HOLES.map((h, i) => `<button class="level" type="button" data-i="${i}"><b>${i + 1}</b><span>${h.name}</span><em>par ${h.par}</em><span class="best">${hb[i] ? `best ${hb[i]}` : '—'}</span></button>`).join('');
+  $('hole-grid').querySelectorAll<HTMLButtonElement>('.level').forEach(b => b.addEventListener('click', () => { unlock(); sfx('click'); practice(Number(b.dataset.i)); }));
+  show('holes');
+}
+
+const click = (id: string, fn: () => void) => $(id).addEventListener('click', () => { unlock(); sfx('click'); fn(); });
+click('play', () => startRound(false));
+click('continue', () => startRound(true));
+click('practice-btn', openHoles);
+click('holes-back', openMenu);
+click('how-btn', () => show('how'));
+click('how-close', () => { localStorage.setItem(`${KEY}.seenHow`, '1'); openMenu(); });
+click('pause', pause);
+click('resume', resume);
+click('retry', () => { if (mode === 'round') { card = card.slice(0, hi); } begin(hi); });
+click('quit', openMenu);
+click('end-primary', () => (mode === 'round' ? startRound(false) : practice(hi)));
+click('end-secondary', () => (mode === 'round' ? openMenu() : hi < HOLES.length - 1 ? practice(hi + 1) : openHoles()));
+click('music-btn', () => { setMusic(!getPrefs().music); syncToggles(); });
+click('sfx-btn', () => { setSfx(!getPrefs().sfx); syncToggles(); });
+
+// ---------- input: pull back and let go ----------
+const canShoot = () => state === 'play' && !ball.moving && sinking < 0 && !pending;
+cv.addEventListener('pointerdown', e => {
+  unlock();
+  if (!canShoot()) return;
+  drag = { sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY }; kbAim = false;
+  try { cv.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+});
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  drag.x = e.clientX; drag.y = e.clientY;
+  const dx = drag.sx - drag.x, dy = drag.sy - drag.y, d = Math.hypot(dx, dy);
+  if (d > 6) { aim = Math.atan2(dx, -dy); power = Math.min(1, d / dragMax()); }
+});
+const endDrag = () => {
+  if (!drag) return;
+  const d = Math.hypot(drag.sx - drag.x, drag.sy - drag.y);
+  drag = null;
+  if (d >= 14 && canShoot()) shoot(aim, power);
+};
+cv.addEventListener('pointerup', endDrag);
+cv.addEventListener('pointercancel', () => { drag = null; });
+
+const held = new Set<string>();
+function keyAim(dt: number) {
+  if (held.has('ArrowLeft') || held.has('KeyA')) aim -= (held.has('ShiftLeft') ? 0.25 : 1.1) * dt;
+  if (held.has('ArrowRight') || held.has('KeyD')) aim += (held.has('ShiftLeft') ? 0.25 : 1.1) * dt;
+  if (held.has('ArrowUp') || held.has('KeyW')) power = Math.min(1, power + 0.7 * dt);
+  if (held.has('ArrowDown') || held.has('KeyS')) power = Math.max(0.05, power - 0.7 * dt);
+}
+const AIM_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD', 'KeyW', 'KeyS'];
+addEventListener('keydown', e => {
+  unlock();
+  if (e.code === 'Escape' || e.code === 'KeyP') { if (state === 'play') return pause(); if (state === 'paused') return resume(); if (!$('how').hidden || !$('holes').hidden) return openMenu(); }
+  if (state !== 'play') { if (state === 'end' && e.code === 'Enter' && document.activeElement === document.body) $('end-primary').click(); return; }
+  if (AIM_KEYS.includes(e.code)) { e.preventDefault(); held.add(e.code); if (!kbAim) { kbAim = true; $('hint').hidden = true; } }
+  if (e.code === 'ShiftLeft') held.add(e.code);
+  if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) { e.preventDefault(); if (canShoot()) { kbAim = true; shoot(aim, power); } }
+});
+addEventListener('keyup', e => held.delete(e.code));
+addEventListener('blur', () => { held.clear(); pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});
+(window as unknown as Record<string, unknown>).__golf = {
+  get state() { return state; }, get hole() { return hi; }, get ball() { return ball; }, get strokes() { return strokes; }, get card() { return card; },
+  get layout() { return { K, ox, oy, dragMax: dragMax() }; }, get holeT() { return holeT; }, get busy() { return !canShoot(); },
+  bestShot: () => bestShot(hole, ball, holeT), inside: (x: number, y: number) => inside(hole, { x, y }),
+};
+
+resize();
+if (!localStorage.getItem(`${KEY}.seenHow`)) { openMenu(); show('how'); } else openMenu();
+requestAnimationFrame(frame);

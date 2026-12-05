@@ -1,0 +1,241 @@
+// Mini Golf rules and ball physics, seen from above.
+// A hole is a walled green with a tee and a cup. It can also have bumpers, sand, water,
+// slopes, a mound and a spinning bar. Hit the ball by choosing a direction and a power,
+// and sink it in as few strokes as you can.
+
+export type V = { x: number; y: number };
+export type Seg = [number, number, number, number];
+export type Zone =
+  | { kind: 'sand' | 'water'; r: [number, number, number, number]; ax?: undefined; ay?: undefined }
+  | { kind: 'slope'; r: [number, number, number, number]; ax: number; ay: number }
+  | { kind: 'mound'; cx: number; cy: number; rad: number; s: number };
+export interface Bumper { x: number; y: number; r: number }
+export interface Spinner { cx: number; cy: number; len: number; speed: number }
+export interface Hole {
+  name: string; par: number;
+  outline: [number, number][];   // closed wall polygon
+  walls?: Seg[];                  // extra walls inside
+  bumpers?: Bumper[];
+  zones?: Zone[];
+  spinner?: Spinner;
+  tee: V; cup: V;
+}
+
+export const BALL_R = 7;
+export const CUP_R = 11;
+export const WALL_T = 8;            // drawn wall thickness; the ball collides with its edge
+export const MAX_SPEED = 430;       // speed of a full-power shot
+export const FRICTION = 90;         // rolling slow-down on grass, per second
+export const SAND_FRICTION = 520;
+export const SINK_SPEED = 175;      // faster than this and the ball lips out
+export const STEP = 1 / 240;
+const REST = 0.72;                  // wall bounce
+
+const rect = (x0: number, y0: number, x1: number, y1: number): [number, number][] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+
+export const HOLES: Hole[] = [
+  { name: 'Straight start', par: 2, outline: rect(120, 40, 260, 520), tee: { x: 190, y: 470 }, cup: { x: 190, y: 100 } },
+  { name: 'Corner', par: 3, outline: [[60, 540], [170, 540], [170, 200], [320, 200], [320, 60], [60, 60]], tee: { x: 115, y: 490 }, cup: { x: 270, y: 130 } },
+  { name: 'Bumper alley', par: 3, outline: rect(70, 40, 310, 540), bumpers: [{ x: 135, y: 300, r: 18 }, { x: 245, y: 300, r: 18 }, { x: 190, y: 210, r: 18 }], tee: { x: 190, y: 485 }, cup: { x: 190, y: 105 } },
+  { name: 'Sand trap', par: 3, outline: rect(70, 40, 310, 540), zones: [{ kind: 'sand', r: [70, 230, 250, 330] }, { kind: 'sand', r: [150, 80, 230, 95] }], tee: { x: 190, y: 490 }, cup: { x: 190, y: 120 } },
+  { name: 'The hill', par: 3, outline: rect(90, 40, 290, 540), zones: [{ kind: 'slope', r: [90, 220, 290, 380], ax: 0, ay: 150 }], tee: { x: 190, y: 490 }, cup: { x: 190, y: 105 } },
+  { name: 'Water crossing', par: 3, outline: rect(60, 40, 320, 540), zones: [{ kind: 'water', r: [60, 260, 160, 330] }, { kind: 'water', r: [220, 260, 320, 330] }], tee: { x: 110, y: 490 }, cup: { x: 260, y: 110 } },
+  { name: 'Zigzag', par: 3, outline: rect(60, 40, 320, 540), walls: [[60, 400, 235, 400], [145, 255, 320, 255]], tee: { x: 100, y: 490 }, cup: { x: 250, y: 115 } },
+  { name: 'Spinner gate', par: 3, outline: rect(90, 40, 290, 540), walls: [[90, 290, 160, 290], [220, 290, 290, 290]], spinner: { cx: 190, cy: 290, len: 30, speed: 1.5 }, tee: { x: 190, y: 490 }, cup: { x: 190, y: 110 } },
+  { name: 'Volcano', par: 3, outline: rect(50, 40, 330, 540), zones: [{ kind: 'mound', cx: 190, cy: 160, rad: 85, s: 230 }], bumpers: [{ x: 95, y: 330, r: 16 }, { x: 285, y: 330, r: 16 }], tee: { x: 190, y: 490 }, cup: { x: 190, y: 160 } },
+];
+export const TOTAL_PAR = HOLES.reduce((a, h) => a + h.par, 0);
+
+export function segments(h: Hole): Seg[] {
+  const s: Seg[] = [];
+  const o = h.outline;
+  for (let i = 0; i < o.length; i++) { const a = o[i], b = o[(i + 1) % o.length]; s.push([a[0], a[1], b[0], b[1]]); }
+  return s.concat(h.walls || []);
+}
+export function spinnerSeg(sp: Spinner, t: number): Seg {
+  const a = sp.speed * t, c = Math.cos(a) * sp.len, s = Math.sin(a) * sp.len;
+  return [sp.cx - c, sp.cy - s, sp.cx + c, sp.cy + s];
+}
+export function bounds(h: Hole) {
+  const xs = h.outline.map(p => p[0]), ys = h.outline.map(p => p[1]);
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+const inRect = (p: V, r: number[]) => p.x >= r[0] && p.x <= r[2] && p.y >= r[1] && p.y <= r[3];
+export function inside(h: Hole, p: V) {
+  // point in polygon (ray cast)
+  let c = false; const o = h.outline;
+  for (let i = 0, j = o.length - 1; i < o.length; j = i++) {
+    const [xi, yi] = o[i], [xj, yj] = o[j];
+    if ((yi > p.y) !== (yj > p.y) && p.x < ((xj - xi) * (p.y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+export function zoneAt(h: Hole, p: V) {
+  let sand = false, water = false, ax = 0, ay = 0;
+  for (const z of h.zones || []) {
+    if (z.kind === 'mound') {
+      const dx = p.x - z.cx, dy = p.y - z.cy, d = Math.hypot(dx, dy);
+      if (d < z.rad && d > CUP_R + 2) { const k = z.s * (1 - d / z.rad * 0.4) / d; ax += dx * k; ay += dy * k; }
+    } else if (inRect(p, z.r)) {
+      if (z.kind === 'sand') sand = true;
+      else if (z.kind === 'water') water = true;
+      else { ax += z.ax!; ay += z.ay!; }
+    }
+  }
+  return { sand, water, ax, ay };
+}
+
+export type Event = 'wall' | 'bumper' | 'sand' | 'lip';
+export interface Ball { x: number; y: number; vx: number; vy: number; moving: boolean }
+export type ShotEnd = { kind: 'sunk' } | { kind: 'water' } | { kind: 'rest' };
+
+/** Advance the ball by one fixed step. Returns how the shot ended, if it did. */
+export function stepBall(h: Hole, segs: Seg[], b: Ball, t: number, events?: (e: Event, power: number) => void): ShotEnd | null {
+  const z = zoneAt(h, b);
+  const sp = Math.hypot(b.vx, b.vy);
+  const fr = z.sand ? SAND_FRICTION : FRICTION;
+  b.vx += z.ax * STEP; b.vy += z.ay * STEP;
+  const sp2 = Math.hypot(b.vx, b.vy);
+  if (sp2 > 0) { const k = Math.max(0, sp2 - fr * STEP) / sp2; b.vx *= k; b.vy *= k; }
+  b.x += b.vx * STEP; b.y += b.vy * STEP;
+  // walls (and the spinning bar)
+  const all = h.spinner ? segs.concat([spinnerSeg(h.spinner, t)]) : segs;
+  const rad = BALL_R + WALL_T / 2;
+  for (let n = 0; n < all.length; n++) {
+    const [x0, y0, x1, y1] = all[n];
+    const dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy;
+    const u = Math.max(0, Math.min(1, ((b.x - x0) * dx + (b.y - y0) * dy) / (L2 || 1)));
+    const px = x0 + dx * u, py = y0 + dy * u;
+    let nx = b.x - px, ny = b.y - py; const d = Math.hypot(nx, ny);
+    if (d >= rad || d === 0) continue;
+    nx /= d; ny /= d;
+    b.x = px + nx * rad; b.y = py + ny * rad;
+    let ux = 0, uy = 0;
+    if (h.spinner && n === all.length - 1) { // the bar's own motion pushes the ball
+      const w = h.spinner.speed, rx = px - h.spinner.cx, ry = py - h.spinner.cy;
+      ux = -w * ry; uy = w * rx;
+    }
+    const rvx = b.vx - ux, rvy = b.vy - uy, vn = rvx * nx + rvy * ny;
+    if (vn < 0) { b.vx -= (1 + REST) * vn * nx; b.vy -= (1 + REST) * vn * ny; events?.('wall', -vn); }
+  }
+  for (const bp of h.bumpers || []) {
+    let nx = b.x - bp.x, ny = b.y - bp.y; const d = Math.hypot(nx, ny), r = bp.r + BALL_R;
+    if (d >= r || d === 0) continue;
+    nx /= d; ny /= d; b.x = bp.x + nx * r; b.y = bp.y + ny * r;
+    const vn = b.vx * nx + b.vy * ny;
+    if (vn < 0) { const kick = Math.min(1.25, 1 + 40 / Math.max(40, -vn)); b.vx -= (1 + kick * 0.85) * vn * nx; b.vy -= (1 + kick * 0.85) * vn * ny; events?.('bumper', -vn); }
+  }
+  // the cup
+  const cx = b.x - h.cup.x, cy = b.y - h.cup.y, cd = Math.hypot(cx, cy);
+  const speed = Math.hypot(b.vx, b.vy);
+  if (cd < CUP_R) {
+    if (speed < SINK_SPEED) return { kind: 'sunk' };
+    // too fast: the ball skips over the lip, slowed and nudged a little
+    if (cd < CUP_R * 0.6 && !(b as Ball & { lipped?: boolean }).lipped) { b.vx *= 0.82; b.vy *= 0.82; (b as Ball & { lipped?: boolean }).lipped = true; events?.('lip', speed); }
+  } else (b as Ball & { lipped?: boolean }).lipped = false;
+  if (zoneAt(h, b).water) return { kind: 'water' };
+  // stop when slow and the ground isn't steep enough to keep it rolling
+  const za = zoneAt(h, b), acc = Math.hypot(za.ax, za.ay);
+  if (speed < 5 && acc <= (za.sand ? SAND_FRICTION : FRICTION)) { b.vx = 0; b.vy = 0; b.moving = false; return { kind: 'rest' }; }
+  void sp;
+  return null;
+}
+
+/** Simulate a whole shot from a resting ball. Returns where it ended. */
+export function simulate(h: Hole, from: V, angle: number, power: number, t0 = 0, maxT = 14) {
+  const segs = segments(h);
+  const b: Ball = { x: from.x, y: from.y, vx: Math.sin(angle) * power * MAX_SPEED, vy: -Math.cos(angle) * power * MAX_SPEED, moving: true };
+  let t = t0;
+  for (let i = 0; i < maxT / STEP; i++) {
+    t += STEP;
+    const e = stepBall(h, segs, b, t);
+    if (e) return { end: e, x: b.x, y: b.y, t: t - t0 };
+  }
+  return { end: { kind: 'rest' } as ShotEnd, x: b.x, y: b.y, t: maxT };
+}
+
+/** Walking distance to the cup around the walls, on an 8px grid (for the bot). */
+export function distanceField(h: Hole) {
+  const C = 8, bb = bounds(h), W = Math.ceil((bb.x1 - bb.x0) / C) + 1, H = Math.ceil((bb.y1 - bb.y0) / C) + 1;
+  const segs = segments(h).concat(h.spinner ? [] : []);
+  const free = new Uint8Array(W * H);
+  const clearR = BALL_R + WALL_T / 2 - 1;
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const p = { x: bb.x0 + i * C, y: bb.y0 + j * C };
+    if (!inside(h, p) || zoneAt(h, p).water) continue;
+    let ok = true;
+    for (const [x0, y0, x1, y1] of segs) {
+      const dx = x1 - x0, dy = y1 - y0, u = Math.max(0, Math.min(1, ((p.x - x0) * dx + (p.y - y0) * dy) / (dx * dx + dy * dy || 1)));
+      if (Math.hypot(p.x - x0 - dx * u, p.y - y0 - dy * u) < clearR) { ok = false; break; }
+    }
+    for (const bp of h.bumpers || []) if (Math.hypot(p.x - bp.x, p.y - bp.y) < bp.r + BALL_R) ok = false;
+    if (ok) free[j * W + i] = 1;
+  }
+  const dist = new Float64Array(W * H).fill(Infinity);
+  const ci = Math.round((h.cup.x - bb.x0) / C), cj = Math.round((h.cup.y - bb.y0) / C);
+  const q: number[] = [cj * W + ci]; dist[cj * W + ci] = 0;
+  // simple Dijkstra-ish relaxation with a queue (good enough on a small grid)
+  while (q.length) {
+    const k = q.shift()!, i = k % W, j = (k - i) / W;
+    for (const [di, dj, w] of [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]]) {
+      const ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= W || nj >= H) continue;
+      const nk = nj * W + ni; if (!free[nk]) continue;
+      const nd = dist[k] + w * C; if (nd < dist[nk]) { dist[nk] = nd; q.push(nk); }
+    }
+  }
+  return (p: V) => {
+    const i = Math.round((p.x - bb.x0) / C), j = Math.round((p.y - bb.y0) / C);
+    let best = Infinity;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      const ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= W || nj >= H) continue;
+      best = Math.min(best, dist[nj * W + ni] + Math.hypot(p.x - (bb.x0 + ni * C), p.y - (bb.y0 + nj * C)));
+    }
+    return best;
+  };
+}
+
+/** A bot golfer: tries many directions and powers and takes the shot that ends nearest the cup (by walking distance). */
+export function bestShot(h: Hole, from: V, t0 = 0, field = distanceField(h), angleStep = 2) {
+  let best = { angle: 0, power: 0.5, score: Infinity, sunk: false };
+  const powers = [0.12, 0.18, 0.25, 0.32, 0.4, 0.48, 0.56, 0.65, 0.75, 0.87, 1];
+  for (let a = 0; a < 360; a += angleStep) {
+    const ang = (a * Math.PI) / 180;
+    for (const pw of powers) {
+      const r = simulate(h, from, ang, pw, t0);
+      let score: number;
+      if (r.end.kind === 'sunk') score = -1000 + pw * 10;           // prefer gentle sinks
+      else if (r.end.kind === 'water') score = 1e6;
+      else score = field({ x: r.x, y: r.y });
+      if (score < best.score) best = { angle: ang, power: pw, score, sunk: r.end.kind === 'sunk' };
+    }
+  }
+  return best;
+}
+
+export function rng(seed: number) {
+  let s = seed >>> 0 || 1;
+  return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+}
+/** Play a hole with the bot; returns the strokes it needed (capped).
+ *  With a random source, every shot is a little off (about ±2° and ±6% power), like a careful human. */
+export function botPlay(h: Hole, maxStrokes = 6, noise?: () => number) {
+  const field = distanceField(h);
+  let pos = { ...h.tee }, t = 0;
+  for (let s = 1; s <= maxStrokes; s++) {
+    const shot = bestShot(h, pos, t, field);
+    let { angle, power } = shot;
+    if (noise) { angle += (noise() - 0.5) * 0.07; power = Math.min(1, power * (1 + (noise() - 0.5) * 0.12)); }
+    const r = simulate(h, pos, angle, power, t);
+    t += r.t + 1;
+    if (r.end.kind === 'sunk') return s;
+    if (r.end.kind === 'rest') pos = { x: r.x, y: r.y };
+  }
+  return maxStrokes + 1;
+}
+
+export function scoreName(strokes: number, par: number) {
+  if (strokes === 1) return 'Hole in one!';
+  const d = strokes - par;
+  return d <= -2 ? 'Eagle!' : d === -1 ? 'Birdie!' : d === 0 ? 'Par' : d === 1 ? 'Bogey' : d === 2 ? 'Double bogey' : `+${d}`;
+}
+export const MAX_STROKES = 8;
