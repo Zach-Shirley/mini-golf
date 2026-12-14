@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { HOLES, MAX_SPEED, SINK_SPEED, simulate, segments, stepBall, inside, scoreName, type Hole } from '../src/engine';
+import { HOLES, MAX_SPEED, SINK_SPEED, coursePar, simulate, segments, stepBall, inside, scoreName, type Hole } from '../src/engine';
 
 const box: Hole = { name: 'box', par: 2, outline: [[0, 0], [200, 0], [200, 400], [0, 400]], tee: { x: 100, y: 350 }, cup: { x: 100, y: 50 } };
 
@@ -46,5 +46,21 @@ describe('mini golf physics', () => {
   it('the sink speed is below a full-power shot', () => { expect(SINK_SPEED).toBeLessThan(MAX_SPEED); });
   it('score names', () => {
     expect(scoreName(1, 3)).toBe('Hole in one!'); expect(scoreName(2, 3)).toBe('Birdie!'); expect(scoreName(3, 3)).toBe('Par'); expect(scoreName(4, 3)).toBe('Bogey');
+  });
+});
+
+describe('back nine hazards', () => {
+  it('ice lets the ball roll much further than grass', () => {
+    const long: Hole = { ...box, outline: [[0, -2000], [200, -2000], [200, 400], [0, 400]], cup: { x: 10, y: -1990 } };
+    const grass = simulate(long, long.tee, 0, 0.3), ice = simulate({ ...long, zones: [{ kind: 'ice', r: [0, -2000, 200, 400] }] }, long.tee, 0, 0.3);
+    expect(350 - ice.y).toBeGreaterThan((350 - grass.y) * 2);
+  });
+  it('a pipe carries the ball to its other end and sends it the way it points', () => {
+    const piped: Hole = { ...box, cup: { x: 10, y: 10 }, pipes: [{ a: { x: 100, y: 250 }, b: { x: 150, y: 100 }, dir: [1, 0] }] };
+    const r = simulate(piped, { x: 100, y: 350 }, 0, 0.4);
+    expect(r.y).toBeLessThan(130); expect(r.x).toBeGreaterThan(150);
+  });
+  it('18 holes: front nine par 26, back nine par 28', () => {
+    expect(HOLES.length).toBe(18); expect(coursePar(0)).toBe(26); expect(coursePar(1)).toBe(28);
   });
 });

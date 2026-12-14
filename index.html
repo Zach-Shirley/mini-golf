@@ -4,9 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta name="theme-color" content="#0c2016" />
-    <meta name="description" content="Mini Golf: nine holes with bumpers, sand, water, hills and a spinning gate. Pull back, aim and putt the ball into the cup in as few strokes as you can." />
+    <meta name="description" content="Mini Golf: eighteen holes with bumpers, sand, water, hills, a spinning gate, ice and pipes. Pull back, aim and putt the ball into the cup in as few strokes as you can." />
     <meta property="og:title" content="Mini Golf" />
-    <meta property="og:description" content="Nine holes of mini golf with bumpers, sand, water, hills and a spinning gate." />
+    <meta property="og:description" content="Eighteen holes of mini golf with bumpers, sand, water, hills, a spinning gate, ice and pipes." />
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="icon-192.png" />
     <link rel="manifest" href="manifest.webmanifest" />
@@ -29,9 +29,11 @@
     <section class="overlay" id="menu">
       <div class="panel">
         <h1 class="logo">Mini <span>Golf</span></h1>
-        <p class="tag">Nine holes. Pull back, aim and putt!</p>
-        <button class="btn primary" id="play" type="button">Play 9 holes</button>
+        <p class="tag">Eighteen holes. Pull back, aim and putt!</p>
+        <button class="btn primary" id="play" type="button">Play the front nine</button>
         <button class="btn" id="continue" type="button" hidden>Continue round</button>
+        <button class="btn primary" id="play-back" type="button">Play the back nine</button>
+        <button class="btn" id="continue-back" type="button" hidden>Continue round</button>
         <button class="btn" id="practice-btn" type="button">Practise a hole</button>
         <button class="btn" id="how-btn" type="button">How to play</button>
         <div class="toggles">
@@ -56,7 +58,7 @@
           <li><b>Pull back</b> from the ball (press anywhere, drag away from where you want it to go) and let go to putt. The further you pull, the harder the hit.</li>
           <li>Keyboard: <b>← →</b> aim, <b>↑ ↓</b> power, <b>Space</b> putts.</li>
           <li>Sink the ball in the cup in as few strokes as you can. <b>Par</b> is a good score for each hole.</li>
-          <li>Bumpers bounce the ball hard. <b>Sand</b> slows it down. <b>Water</b> costs a stroke and puts you back. Arrows on the grass show slopes.</li>
+          <li>Bumpers bounce the ball hard. <b>Sand</b> slows it down. <b>Water</b> costs a stroke and puts you back. Arrows on the grass show slopes. On the back nine, <b>ice</b> barely slows the ball, and a ball rolling into a <b>pipe</b> pops out of the other end, the way its arrow points.</li>
           <li>Too fast over the cup and the ball skips out. After 8 strokes you pick up and move on.</li>
           <li>Esc or P pauses.</li>
         </ul>

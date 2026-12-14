@@ -6,10 +6,12 @@
 export type V = { x: number; y: number };
 export type Seg = [number, number, number, number];
 export type Zone =
-  | { kind: 'sand' | 'water'; r: [number, number, number, number]; ax?: undefined; ay?: undefined }
+  | { kind: 'sand' | 'water' | 'ice'; r: [number, number, number, number]; ax?: undefined; ay?: undefined }
   | { kind: 'slope'; r: [number, number, number, number]; ax: number; ay: number }
   | { kind: 'mound'; cx: number; cy: number; rad: number; s: number };
 export interface Bumper { x: number; y: number; r: number }
+/** A one-way pipe: a ball rolling over `a` drops in and comes out of `b`, heading the way `dir` points. */
+export interface Pipe { a: V; b: V; dir: [number, number] }
 export interface Spinner { cx: number; cy: number; len: number; speed: number }
 export interface Hole {
   name: string; par: number;
@@ -18,6 +20,7 @@ export interface Hole {
   bumpers?: Bumper[];
   zones?: Zone[];
   spinner?: Spinner;
+  pipes?: Pipe[];
   tee: V; cup: V;
 }
 
@@ -27,6 +30,8 @@ export const WALL_T = 8;            // drawn wall thickness; the ball collides w
 export const MAX_SPEED = 430;       // speed of a full-power shot
 export const FRICTION = 90;         // rolling slow-down on grass, per second
 export const SAND_FRICTION = 520;
+export const ICE_FRICTION = 22;      // ice: the ball barely slows
+export const PIPE_R = 12;
 export const SINK_SPEED = 175;      // faster than this and the ball lips out
 export const STEP = 1 / 240;
 const REST = 0.72;                  // wall bounce
@@ -43,8 +48,21 @@ export const HOLES: Hole[] = [
   { name: 'Zigzag', par: 3, outline: rect(60, 40, 320, 540), walls: [[60, 400, 235, 400], [145, 255, 320, 255]], tee: { x: 100, y: 490 }, cup: { x: 250, y: 115 } },
   { name: 'Spinner gate', par: 3, outline: rect(90, 40, 290, 540), walls: [[90, 290, 160, 290], [220, 290, 290, 290]], spinner: { cx: 190, cy: 290, len: 30, speed: 1.5 }, tee: { x: 190, y: 490 }, cup: { x: 190, y: 110 } },
   { name: 'Volcano', par: 3, outline: rect(50, 40, 330, 540), zones: [{ kind: 'mound', cx: 190, cy: 160, rad: 85, s: 230 }], bumpers: [{ x: 95, y: 330, r: 16 }, { x: 285, y: 330, r: 16 }], tee: { x: 190, y: 490 }, cup: { x: 190, y: 160 } },
+  // the back nine: ice that barely slows the ball, and pipes that carry it somewhere else
+  { name: 'Ice rink', par: 3, outline: rect(80, 40, 300, 540), zones: [{ kind: 'ice', r: [80, 160, 300, 400] }], tee: { x: 190, y: 490 }, cup: { x: 190, y: 105 } },
+  { name: 'Slippery slope', par: 3, outline: rect(90, 40, 290, 540), zones: [{ kind: 'ice', r: [90, 200, 290, 400] }, { kind: 'slope', r: [90, 200, 290, 400], ax: 90, ay: 0 }], tee: { x: 190, y: 490 }, cup: { x: 150, y: 110 } },
+  { name: 'Dogleg', par: 3, outline: [[210, 540], [320, 540], [320, 60], [60, 60], [60, 200], [210, 200]], zones: [{ kind: 'sand', r: [210, 200, 320, 250] }], tee: { x: 265, y: 490 }, cup: { x: 110, y: 130 } },
+  { name: 'Down the pipe', par: 3, outline: rect(60, 40, 320, 540), walls: [[60, 290, 320, 290]], pipes: [{ a: { x: 110, y: 345 }, b: { x: 270, y: 235 }, dir: [0, -1] }], tee: { x: 230, y: 490 }, cup: { x: 150, y: 110 } },
+  { name: 'Spin cycle', par: 3, outline: rect(90, 40, 290, 540), zones: [{ kind: 'ice', r: [90, 330, 290, 450] }], walls: [[90, 290, 160, 290], [220, 290, 290, 290]], spinner: { cx: 190, cy: 290, len: 30, speed: 2 }, tee: { x: 190, y: 495 }, cup: { x: 190, y: 110 } },
+  { name: 'Pipe or putt', par: 3, outline: rect(60, 40, 320, 540), walls: [[60, 300, 250, 300]], bumpers: [{ x: 285, y: 250, r: 15 }], pipes: [{ a: { x: 105, y: 350 }, b: { x: 110, y: 250 }, dir: [1, -1] }], tee: { x: 190, y: 495 }, cup: { x: 260, y: 105 } },
+  { name: 'Frozen pond', par: 3, outline: rect(60, 40, 320, 540), zones: [{ kind: 'water', r: [60, 250, 150, 330] }, { kind: 'water', r: [230, 250, 320, 330] }, { kind: 'ice', r: [150, 250, 230, 330] }], tee: { x: 110, y: 490 }, cup: { x: 260, y: 110 } },
+  { name: 'Bumper rink', par: 3, outline: rect(60, 40, 320, 540), zones: [{ kind: 'ice', r: [60, 150, 320, 430] }], bumpers: [{ x: 120, y: 360, r: 16 }, { x: 260, y: 360, r: 16 }, { x: 190, y: 270, r: 18 }, { x: 110, y: 200, r: 14 }, { x: 270, y: 200, r: 14 }], tee: { x: 190, y: 495 }, cup: { x: 190, y: 100 } },
+  { name: 'Summit', par: 4, outline: rect(50, 40, 330, 540), walls: [[50, 330, 250, 330]], zones: [{ kind: 'mound', cx: 190, cy: 150, rad: 80, s: 230 }, { kind: 'water', r: [250, 380, 330, 430] }, { kind: 'ice', r: [50, 380, 250, 430] }], pipes: [{ a: { x: 95, y: 455 }, b: { x: 290, y: 290 }, dir: [-1, -1] }], tee: { x: 160, y: 495 }, cup: { x: 190, y: 150 } },
 ];
-export const TOTAL_PAR = HOLES.reduce((a, h) => a + h.par, 0);
+export const COURSE = 9;           // holes 1-9 are the front nine, 10-18 the back nine
+export const courseHoles = (c: number) => HOLES.slice(c * COURSE, c * COURSE + COURSE);
+export const coursePar = (c: number) => courseHoles(c).reduce((a, h) => a + h.par, 0);
+export const TOTAL_PAR = coursePar(0);
 
 export function segments(h: Hole): Seg[] {
   const s: Seg[] = [];
@@ -71,7 +89,7 @@ export function inside(h: Hole, p: V) {
   return c;
 }
 export function zoneAt(h: Hole, p: V) {
-  let sand = false, water = false, ax = 0, ay = 0;
+  let sand = false, water = false, ice = false, ax = 0, ay = 0;
   for (const z of h.zones || []) {
     if (z.kind === 'mound') {
       const dx = p.x - z.cx, dy = p.y - z.cy, d = Math.hypot(dx, dy);
@@ -79,13 +97,14 @@ export function zoneAt(h: Hole, p: V) {
     } else if (inRect(p, z.r)) {
       if (z.kind === 'sand') sand = true;
       else if (z.kind === 'water') water = true;
+      else if (z.kind === 'ice') ice = true;
       else { ax += z.ax!; ay += z.ay!; }
     }
   }
-  return { sand, water, ax, ay };
+  return { sand, water, ice, ax, ay };
 }
 
-export type Event = 'wall' | 'bumper' | 'sand' | 'lip';
+export type Event = 'wall' | 'bumper' | 'sand' | 'lip' | 'pipe';
 export interface Ball { x: number; y: number; vx: number; vy: number; moving: boolean }
 export type ShotEnd = { kind: 'sunk' } | { kind: 'water' } | { kind: 'rest' };
 
@@ -93,7 +112,7 @@ export type ShotEnd = { kind: 'sunk' } | { kind: 'water' } | { kind: 'rest' };
 export function stepBall(h: Hole, segs: Seg[], b: Ball, t: number, events?: (e: Event, power: number) => void): ShotEnd | null {
   const z = zoneAt(h, b);
   const sp = Math.hypot(b.vx, b.vy);
-  const fr = z.sand ? SAND_FRICTION : FRICTION;
+  const fr = z.sand ? SAND_FRICTION : z.ice ? ICE_FRICTION : FRICTION;
   b.vx += z.ax * STEP; b.vy += z.ay * STEP;
   const sp2 = Math.hypot(b.vx, b.vy);
   if (sp2 > 0) { const k = Math.max(0, sp2 - fr * STEP) / sp2; b.vx *= k; b.vy *= k; }
@@ -125,6 +144,12 @@ export function stepBall(h: Hole, segs: Seg[], b: Ball, t: number, events?: (e: 
     const vn = b.vx * nx + b.vy * ny;
     if (vn < 0) { const kick = Math.min(1.25, 1 + 40 / Math.max(40, -vn)); b.vx -= (1 + kick * 0.85) * vn * nx; b.vy -= (1 + kick * 0.85) * vn * ny; events?.('bumper', -vn); }
   }
+  // pipes: in at a, out at b, keeping most of the speed
+  for (const p of h.pipes || []) if (Math.hypot(b.x - p.a.x, b.y - p.a.y) < PIPE_R) {
+    const sp0 = Math.max(90, Math.hypot(b.vx, b.vy) * 0.9), L = Math.hypot(p.dir[0], p.dir[1]);
+    b.x = p.b.x; b.y = p.b.y; b.vx = p.dir[0] / L * sp0; b.vy = p.dir[1] / L * sp0;
+    events?.('pipe', sp0); break;
+  }
   // the cup
   const cx = b.x - h.cup.x, cy = b.y - h.cup.y, cd = Math.hypot(cx, cy);
   const speed = Math.hypot(b.vx, b.vy);
@@ -136,7 +161,7 @@ export function stepBall(h: Hole, segs: Seg[], b: Ball, t: number, events?: (e: 
   if (zoneAt(h, b).water) return { kind: 'water' };
   // stop when slow and the ground isn't steep enough to keep it rolling
   const za = zoneAt(h, b), acc = Math.hypot(za.ax, za.ay);
-  if (speed < 5 && acc <= (za.sand ? SAND_FRICTION : FRICTION)) { b.vx = 0; b.vy = 0; b.moving = false; return { kind: 'rest' }; }
+  if (speed < 5 && acc <= (za.sand ? SAND_FRICTION : za.ice ? ICE_FRICTION : FRICTION)) { b.vx = 0; b.vy = 0; b.moving = false; return { kind: 'rest' }; }
   void sp;
   return null;
 }
@@ -175,13 +200,20 @@ export function distanceField(h: Hole) {
   const ci = Math.round((h.cup.x - bb.x0) / C), cj = Math.round((h.cup.y - bb.y0) / C);
   const q: number[] = [cj * W + ci]; dist[cj * W + ci] = 0;
   // simple Dijkstra-ish relaxation with a queue (good enough on a small grid)
-  while (q.length) {
+  const relax = () => { while (q.length) {
     const k = q.shift()!, i = k % W, j = (k - i) / W;
     for (const [di, dj, w] of [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]]) {
       const ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= W || nj >= H) continue;
       const nk = nj * W + ni; if (!free[nk]) continue;
       const nd = dist[k] + w * C; if (nd < dist[nk]) { dist[nk] = nd; q.push(nk); }
     }
+  } };
+  relax();
+  // a pipe's mouth is as close to the cup as the place it comes out
+  for (let pass = 0; pass < 2; pass++) for (const p of h.pipes || []) {
+    const bi = Math.round((p.b.x - bb.x0) / C), bj = Math.round((p.b.y - bb.y0) / C), via = dist[bj * W + bi];
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (Math.hypot(bb.x0 + i * C - p.a.x, bb.y0 + j * C - p.a.y) < PIPE_R && via < dist[j * W + i]) { dist[j * W + i] = via; q.push(j * W + i); }
+    relax();
   }
   return (p: V) => {
     const i = Math.round((p.x - bb.x0) / C), j = Math.round((p.y - bb.y0) / C);

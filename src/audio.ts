@@ -61,7 +61,7 @@ function noiseHit(t: number, vol: number, dur: number, freq: number) {
 }
 
 
-export type Sfx = 'putt' | 'wall' | 'bumper' | 'cup' | 'water' | 'sand' | 'lip' | 'click' | 'great' | 'start';
+export type Sfx = 'putt' | 'wall' | 'bumper' | 'cup' | 'water' | 'sand' | 'lip' | 'pipe' | 'click' | 'great' | 'start';
 export function sfx(kind: Sfx, x = 0) {
   const c = ensure(); if (!c || !prefs.sfx) return;
   const t = c.currentTime + 0.005;
@@ -74,6 +74,7 @@ export function sfx(kind: Sfx, x = 0) {
     case 'water': noiseHit(t, 0.25, 0.5, 600); tone(sfxBus, t, 400, 0.08, 0.35, 'sine', 120); break;
     case 'sand': noiseHit(t, 0.1, 0.25, 3000); break;
     case 'lip': tone(sfxBus, t, 660, 0.06, 0.1, 'triangle', 420); break;
+    case 'pipe': tone(sfxBus, t, 180, 0.08, 0.25, 'sine', 520); tone(sfxBus, t + 0.18, 400, 0.06, 0.12, 'triangle', 700); break;
     case 'start': tone(sfxBus, t, mtof(72), 0.05, 0.15, 'sine'); tone(sfxBus, t + 0.12, mtof(79), 0.05, 0.2, 'sine'); break;
     case 'click': tone(sfxBus, t, mtof(84), 0.04, 0.06, 'square'); break;
   }

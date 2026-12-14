@@ -2,7 +2,7 @@
 
 **Status: Finished (v1.1, December 2026).** Playable on desktop and phones, installable, plays offline.
 
-A top-down mini golf game with nine holes. Pull back from the ball, aim and putt it into the cup in as few strokes as you can. The holes have bumpers, sand, water, a hill, a mound and a spinning gate. A computer golfer checks that every hole can be finished within par.
+A top-down mini golf game with eighteen holes: a front nine and a back nine. Pull back from the ball, aim and putt it into the cup in as few strokes as you can. The holes have bumpers, sand, water, a hill, a mound and a spinning gate, and the back nine adds slick ice and pipes that carry the ball across the course. A computer golfer checks that every hole can be finished within par.
 
 **Play:** https://zach-shirley.github.io/mini-golf/
 
@@ -15,7 +15,7 @@ A top-down mini golf game with nine holes. Pull back from the ball, aim and putt
 - Sink the ball in as few strokes as you can. Par is a good score for each hole.
 - Bumpers bounce the ball hard. Sand slows it. Water costs a stroke and puts the ball back where you hit from. Arrows on the grass show slopes.
 - A ball rolling too fast skips over the cup. After 8 strokes you pick up and move on.
-- Play all nine holes for a round score (your best round is saved), or practise any single hole. A round in progress is saved, so you can continue it later. Esc or P pauses.
+- Play the front nine or the back nine for a round score (the best round of each is saved), or practise any single hole. A round in progress is saved, so you can continue it later. Esc or P pauses.
 
 ## Run it locally
 
@@ -53,7 +53,7 @@ All music and sound effects are synthesised in code with Web Audio (`src/audio.t
   - a slope moves a resting ball;
   - bumpers send it back faster;
   - score names;
-  - on every one of the 9 holes, the bot finishes within par.
+  - on every one of the 18 holes, the bot finishes within par.
 - Setting the pars: `PAR_CHECK=1 npm test` runs a slower check. A bot whose every shot is a little off (about ±2° and ±6% power, like a careful player) plays each hole 6 times, and its average must be within ¾ of a stroke of par.
 - Headless Chromium (Playwright):
   - how-to, menu and every hole at 1280×720, plus phone sizes 390×844 and 844×390;
