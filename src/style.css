@@ -108,3 +108,7 @@ html, body { margin: 0; height: 100%; background: #0c2016; overflow: hidden; tou
 @media (max-width: 460px) { .pill .lbl.opt { display: none; } .pill { padding: 6px 10px; } .pill b { font-size: 15px; } .hud { gap: 5px; } }
 @media (max-height: 520px) { .card { font-size: 12px; } .card th, .card td { padding: 2px 4px; } }
 .nine { grid-column: 1 / -1; margin: 6px 0 0; font-size: 15px; opacity: 0.8; }
+/* How to play: the text scrolls inside the panel so the button below it is always on screen */
+#how .panel { overflow: hidden; }
+#how .panel > * { flex-shrink: 0; }
+#how .panel > .how { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding-right: 4px; }
