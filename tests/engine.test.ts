@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { HOLES, MAX_SPEED, SINK_SPEED, coursePar, simulate, segments, stepBall, inside, scoreName, type Hole } from '../src/engine';
+import { HOLES, MAX_SPEED, SINK_SPEED, coursePar, simulate, segments, stepBall, inside, scoreName, type Ball, type Hole } from '../src/engine';
 
 const box: Hole = { name: 'box', par: 2, outline: [[0, 0], [200, 0], [200, 400], [0, 400]], tee: { x: 100, y: 350 }, cup: { x: 100, y: 50 } };
 
@@ -54,6 +54,15 @@ describe('back nine hazards', () => {
     const long: Hole = { ...box, outline: [[0, -2000], [200, -2000], [200, 400], [0, 400]], cup: { x: 10, y: -1990 } };
     const grass = simulate(long, long.tee, 0, 0.3), ice = simulate({ ...long, zones: [{ kind: 'ice', r: [0, -2000, 200, 400] }] }, long.tee, 0, 0.3);
     expect(350 - ice.y).toBeGreaterThan((350 - grass.y) * 2);
+  });
+  it('a ball held against the wall by the icy slope comes to rest, and can be hit again', () => {
+    const h = HOLES[10], segs = segments(h), b: Ball = { x: 250, y: 300, vx: 60, vy: 0, moving: true };
+    const roll = () => { for (let i = 0; i < 30 * 240; i++) { const e = stepBall(h, segs, b, 0); if (e) return e.kind; } return 'still moving'; };
+    expect(roll()).toBe('rest'); expect(b.moving).toBe(false); expect(b.x).toBeGreaterThan(275);
+    b.vx = -300; b.moving = true;
+    for (let i = 0; i < 60; i++) stepBall(h, segs, b, 0);
+    expect(b.x).toBeLessThan(240);
+    expect(roll()).toBe('rest');
   });
   it('a pipe carries the ball to its other end and sends it the way it points', () => {
     const piped: Hole = { ...box, cup: { x: 10, y: 10 }, pipes: [{ a: { x: 100, y: 250 }, b: { x: 150, y: 100 }, dir: [1, 0] }] };

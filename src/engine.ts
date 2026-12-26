@@ -105,7 +105,7 @@ export function zoneAt(h: Hole, p: V) {
 }
 
 export type Event = 'wall' | 'bumper' | 'sand' | 'lip' | 'pipe';
-export interface Ball { x: number; y: number; vx: number; vy: number; moving: boolean }
+export interface Ball { x: number; y: number; vx: number; vy: number; moving: boolean; still?: { x: number; y: number; t: number } }
 export type ShotEnd = { kind: 'sunk' } | { kind: 'water' } | { kind: 'rest' };
 
 /** Advance the ball by one fixed step. Returns how the shot ended, if it did. */
@@ -161,7 +161,10 @@ export function stepBall(h: Hole, segs: Seg[], b: Ball, t: number, events?: (e: 
   if (zoneAt(h, b).water) return { kind: 'water' };
   // stop when slow and the ground isn't steep enough to keep it rolling
   const za = zoneAt(h, b), acc = Math.hypot(za.ax, za.ay);
-  if (speed < 5 && acc <= (za.sand ? SAND_FRICTION : za.ice ? ICE_FRICTION : FRICTION)) { b.vx = 0; b.vy = 0; b.moving = false; return { kind: 'rest' }; }
+  if (speed < 5 && acc <= (za.sand ? SAND_FRICTION : za.ice ? ICE_FRICTION : FRICTION)) { b.vx = 0; b.vy = 0; b.moving = false; b.still = undefined; return { kind: 'rest' }; }
+  // a slope can hold the ball against a wall: it is also at rest when it hasn't moved for a second
+  if (!b.still || Math.hypot(b.x - b.still.x, b.y - b.still.y) > 1) b.still = { x: b.x, y: b.y, t: 0 };
+  else if ((b.still.t += STEP) >= 1) { b.vx = 0; b.vy = 0; b.moving = false; b.still = undefined; return { kind: 'rest' }; }
   void sp;
   return null;
 }

@@ -1,20 +1,21 @@
 import './style.css';
 import { BALL_R, COURSE, CUP_R, HOLES, MAX_SPEED, MAX_STROKES, PIPE_R, STEP, WALL_T, coursePar, bestShot, bounds, inside, scoreName, segments, spinnerSeg, stepBall, type Ball, type Hole, type Seg } from './engine';
 import { getPrefs, setMusic, setPlaying, setSfx, sfx, unlock } from './audio';
+import { forget, load, save } from './storage';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const cv = $<HTMLCanvasElement>('scene');
 const g = cv.getContext('2d')!;
 const KEY = 'mini-golf';
-const readArr = (k: string): number[] => { try { const v = JSON.parse(localStorage.getItem(`${KEY}.${k}`) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+const readArr = (k: string): number[] => { try { const v = JSON.parse(load(`${KEY}.${k}`) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 const store = {
   // the front nine keeps the keys from before the back nine existed, so old saves carry on
-  best(c: number) { return Number(localStorage.getItem(`${KEY}.best${c ? '.back' : ''}`)) || 0; },
-  setBest(c: number, v: number) { localStorage.setItem(`${KEY}.best${c ? '.back' : ''}`, String(v)); },
+  best(c: number) { return Number(load(`${KEY}.best${c ? '.back' : ''}`)) || 0; },
+  setBest(c: number, v: number) { save(`${KEY}.best${c ? '.back' : ''}`, String(v)); },
   get holeBest() { return readArr('holeBest'); },
-  set holeBest(v: number[]) { localStorage.setItem(`${KEY}.holeBest`, JSON.stringify(v)); },
+  set holeBest(v: number[]) { save(`${KEY}.holeBest`, JSON.stringify(v)); },
   round(c: number): number[] | null { const r = readArr(c ? 'round.back' : 'round'); return r.length && r.length < COURSE ? r : null; },
-  setRound(c: number, v: number[] | null) { const k = `${KEY}.round${c ? '.back' : ''}`; if (v) localStorage.setItem(k, JSON.stringify(v)); else localStorage.removeItem(k); },
+  setRound(c: number, v: number[] | null) { const k = `${KEY}.round${c ? '.back' : ''}`; if (v) save(k, JSON.stringify(v)); else forget(k); },
 };
 
 type State = 'menu' | 'play' | 'paused' | 'end';
@@ -29,6 +30,7 @@ let segs: Seg[] = segments(hole);
 let ball: Ball = { x: 0, y: 0, vx: 0, vy: 0, moving: false };
 let strokes = 0;
 let card: number[] = [];         // strokes per finished hole this round
+let prevBest = 0;                // best round before the one just finished
 let lastRest = { x: 0, y: 0 };
 let aim = 0, power = 0.5;
 let holeT = 0, clock = 0, last = performance.now(), acc = 0;
@@ -247,7 +249,14 @@ function holeDone(sunk: boolean) {
   const n = Math.min(strokes, MAX_STROKES);
   const hb = store.holeBest;
   if (sunk && (!hb[hi] || n < hb[hi])) { hb[hi] = n; store.holeBest = hb; }
-  if (mode === 'round') { card.push(n); store.setRound(course, card.length < COURSE ? card : null); }
+  if (mode === 'round') {
+    card.push(n); store.setRound(course, card.length < COURSE ? card : null);
+    if (card.length === COURSE) {   // the round is over: save it now, in case the player leaves before the scorecard
+      const total = card.reduce((a, b) => a + b, 0);
+      prevBest = store.best(course);
+      if (!prevBest || total < prevBest) store.setBest(course, total);
+    }
+  }
   const advance = () => {
     if (mode === 'round' && card.length < COURSE) loadHole(first() + card.length);
     else showEnd(sunk);
@@ -309,9 +318,7 @@ function showEnd(sunk: boolean) {
   const card2 = $('end-card');
   if (mode === 'round') {
     const par = coursePar(course), holes = HOLES.slice(first(), first() + COURSE);
-    const total = card.reduce((a, b) => a + b, 0), d = total - par, prev = store.best(course), record = !prev || total < prev;
-    if (record) store.setBest(course, total);
-    store.setRound(course, null);
+    const total = card.reduce((a, b) => a + b, 0), d = total - par, prev = prevBest, record = !prev || total < prev;
     $('end-title').textContent = course ? 'Back nine done!' : 'Front nine done!';
     $('end-score').textContent = `${total}`;
     $('end-text').textContent = `${d === 0 ? 'Level with par' : d < 0 ? `${-d} under par` : `${d} over par`} (par ${par}).` + (record && prev ? ` New best round (was ${prev})!` : record ? ' Your first round!' : ` Best round: ${prev}.`);
@@ -363,10 +370,10 @@ click('continue-back', () => startRound(true, 1));
 click('practice-btn', openHoles);
 click('holes-back', openMenu);
 click('how-btn', () => show('how'));
-click('how-close', () => { localStorage.setItem(`${KEY}.seenHow`, '1'); openMenu(); });
+click('how-close', () => { save(`${KEY}.seenHow`, '1'); openMenu(); });
 click('pause', pause);
 click('resume', resume);
-click('retry', () => { if (mode === 'round') { card = card.slice(0, hi); } begin(hi); });
+click('retry', () => { if (mode === 'round') { card = card.slice(0, hi - first()); } begin(hi); });
 click('quit', openMenu);
 click('end-primary', () => (mode === 'round' ? startRound(false) : practice(hi)));
 click('end-secondary', () => (mode === 'round' ? openMenu() : hi < HOLES.length - 1 ? practice(hi + 1) : openHoles()));
@@ -433,5 +440,5 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorke
 };
 
 resize();
-if (!localStorage.getItem(`${KEY}.seenHow`)) { openMenu(); show('how'); } else openMenu();
+if (!load(`${KEY}.seenHow`)) { openMenu(); show('how'); } else openMenu();
 requestAnimationFrame(frame);
