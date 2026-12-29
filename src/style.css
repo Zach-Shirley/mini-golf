@@ -112,3 +112,6 @@ html, body { margin: 0; height: 100%; background: #0c2016; overflow: hidden; tou
 #how .panel { overflow: hidden; }
 #how .panel > * { flex-shrink: 0; }
 #how .panel > .how { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding-right: 4px; }
+/* longer notes wrap instead of running off a phone */
+.hint { width: max-content; max-width: calc(100% - 24px); white-space: normal; text-align: center; text-wrap: balance; }
+@media (max-height: 520px) { .hint { bottom: 34px; padding: 4px 14px; font-size: 13px; } }

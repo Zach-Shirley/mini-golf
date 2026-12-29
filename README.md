@@ -12,7 +12,7 @@ A top-down mini golf game with eighteen holes: a front nine and a back nine. Pul
 
 - Press anywhere, pull back away from where you want the ball to go, and let go to putt. The further you pull, the harder the hit; the dotted arrow and the power bar show it.
 - Keyboard: **← →** aim (hold Shift for fine aim), **↑ ↓** power, **Space** putts.
-- Sink the ball in as few strokes as you can. Par is a good score for each hole.
+- Sink the ball in as few strokes as you can. Par is a good score for each hole. Hole 1 shows the pull-back as a moving picture, and each new thing (sand, water, ice, a pipe) gets one line on the first hole that has it (`src/notes.ts`).
 - Bumpers bounce the ball hard. Sand slows it. Water costs a stroke and puts the ball back where you hit from. Arrows on the grass show slopes.
 - A ball rolling too fast skips over the cup. After 8 strokes you pick up and move on.
 - Play the front nine or the back nine for a round score (the best round of each is saved), or practise any single hole. A round in progress is saved, so you can continue it later. Esc or P pauses.
@@ -44,7 +44,7 @@ All music and sound effects are synthesised in code with Web Audio (`src/audio.t
 
 ## Verification
 
-- `npm test` (18 tests):
+- `npm test` (34 tests, one of them for each hole):
   - every hole has its tee and cup inside the walls;
   - a gentle straight putt drops in, and a very hard one rolls over the cup;
   - the ball bounces off walls and stays inside;
@@ -70,7 +70,7 @@ All music and sound effects are synthesised in code with Web Audio (`src/audio.t
 
 ## Known limitations
 
-- Nine holes only, and the same nine each time.
+- Eighteen holes, the same each time.
 - The aim arrow shows direction and power but not the path, so bank shots are judged by eye.
 - No gamepad support.
 - Getting through the spinner gate is partly about timing.

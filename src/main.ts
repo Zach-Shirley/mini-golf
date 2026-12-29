@@ -1,6 +1,7 @@
 import './style.css';
 import { BALL_R, COURSE, CUP_R, HOLES, MAX_SPEED, MAX_STROKES, PIPE_R, STEP, WALL_T, coursePar, bestShot, bounds, inside, scoreName, segments, spinnerSeg, stepBall, type Ball, type Hole, type Seg } from './engine';
 import { getPrefs, setMusic, setPlaying, setSfx, sfx, unlock } from './audio';
+import { noteFor } from './notes';
 import { forget, load, save } from './storage';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -41,6 +42,7 @@ let rot = false, vcx = 0, vcy = 0, bcx = 0, bcy = 0;   // rot: the hole is turne
 let advanceLater: (() => void) | null = null;
 let drag: { sx: number; sy: number; x: number; y: number } | null = null;
 let kbAim = false;
+let tooFast = false;             // this putt skipped over the cup
 let pending = 0;                 // timer before the next hole
 const flash = new Map<number, number>();
 const trail: { x: number; y: number }[] = [];
@@ -173,6 +175,7 @@ function draw() {
     g.fillStyle = power > 0.8 ? '#ff6a4a' : power > 0.5 ? '#ffd166' : '#b6f27a';
     g.beginPath(); g.moveTo(ex + dx * 8, ey + dy * 8); g.lineTo(ex - dy * 6, ey + dx * 6); g.lineTo(ex + dy * 6, ey - dx * 6); g.fill();
   }
+  if (showHow()) drawDemo();
   // trail and ball
   for (let i = 0; i < trail.length; i++) { g.fillStyle = `rgba(255,255,255,${(i / trail.length) * 0.25})`; g.beginPath(); g.arc(trail[i].x, trail[i].y, BALL_R * 0.7, 0, 7); g.fill(); }
   const s = sinking >= 0 ? Math.max(0.15, 1 - sinking * 2.2) : 1;
@@ -182,6 +185,23 @@ function draw() {
     g.fillStyle = '#dfe6e3'; g.beginPath(); g.arc(ball.x + 1.5 * s, ball.y + 1.5 * s, BALL_R * 0.55 * s, 0, 7); g.fill();
     g.fillStyle = '#ffffff'; g.beginPath(); g.arc(ball.x - 2 * s, ball.y - 2 * s, BALL_R * 0.35 * s, 0, 7); g.fill();
   }
+}
+/** Before the very first putt: a fingertip pulls back from the ball again and again, and the aim arrow grows. */
+const showHow = () => state === 'play' && hi === 0 && strokes === 0 && !store.holeBest[0] && !drag && !kbAim && !ball.moving && !pending;
+function drawDemo() {
+  const t = clock % 2.6, pull = Math.min(1, Math.max(0, (t - 0.4) / 1.1)), k = pull * pull * (3 - 2 * pull), gone = Math.max(0, (t - 2) / 0.3);
+  if (gone >= 1) return;
+  const a = aimAtCup(), dx = Math.sin(a), dy = -Math.cos(a), back = 14 + k * 24, len = 20 + k * 90;
+  g.globalAlpha = 1 - gone;
+  g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 3; g.lineCap = 'round'; g.setLineDash([2, 9]);
+  g.beginPath(); g.moveTo(ball.x + dx * 12, ball.y + dy * 12); g.lineTo(ball.x + dx * len, ball.y + dy * len); g.stroke(); g.setLineDash([]);
+  const ex = ball.x + dx * len, ey = ball.y + dy * len;
+  g.fillStyle = '#ffd166'; g.beginPath(); g.moveTo(ex + dx * 8, ey + dy * 8); g.lineTo(ex - dy * 6, ey + dx * 6); g.lineTo(ex + dy * 6, ey - dx * 6); g.fill();
+  const fx = ball.x - dx * back, fy = ball.y - dy * back;
+  g.strokeStyle = 'rgba(255,255,255,0.45)'; g.lineWidth = 5; g.beginPath(); g.moveTo(ball.x, ball.y); g.lineTo(fx, fy); g.stroke();
+  g.fillStyle = 'rgba(255,255,255,0.35)'; g.beginPath(); g.arc(fx, fy, 14, 0, 7); g.fill();
+  g.fillStyle = 'rgba(255,255,255,0.9)'; g.beginPath(); g.arc(fx, fy, 9, 0, 7); g.fill();
+  g.globalAlpha = 1;
 }
 function chevron(x: number, y: number, dx: number, dy: number) {
   const px = -dy, py = dx;
@@ -220,7 +240,7 @@ function frame(now: number) {
 function onEvent(e: string, p: number) {
   if (e === 'wall' && p > 25 && wallCool <= 0) { sfx('wall', p); wallCool = 0.06; }
   if (e === 'bumper') { sfx('bumper'); (hole.bumpers || []).forEach((bp, i) => { if (Math.hypot(ball.x - bp.x, ball.y - bp.y) < bp.r + BALL_R + 2) flash.set(i, 1); }); }
-  if (e === 'lip') sfx('lip');
+  if (e === 'lip') { sfx('lip'); tooFast = true; }
   if (e === 'pipe') sfx('pipe');
 }
 function shotEnded(kind: 'sunk' | 'water' | 'rest') {
@@ -244,6 +264,7 @@ function shotEnded(kind: 'sunk' | 'water' | 'rest') {
   if (strokes >= MAX_STROKES) { banner('Picked up'); holeDone(false); return; }
   aim = aimAtCup();
   hint();
+  tooFast = false;
 }
 function holeDone(sunk: boolean) {
   const n = Math.min(strokes, MAX_STROKES);
@@ -290,15 +311,18 @@ function hud() {
 function banner(text: string) { const b = $('banner'); b.textContent = text; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show'); }
 function hint() {
   const h = $('hint');
-  if (strokes === 0 && hi === 0) { h.textContent = matchMedia('(pointer: coarse)').matches ? 'Pull back from the ball and let go' : 'Drag back from the ball and let go (or ← → ↑ ↓ Space)'; h.hidden = false; }
-  else h.hidden = true;
+  const fresh = !store.holeBest[hi];   // only on holes this player hasn't finished yet
+  const text = strokes === 0 && hi === 0 ? (matchMedia('(pointer: coarse)').matches ? 'Pull back from the ball and let go' : 'Drag back from the ball and let go (or ← → ↑ ↓ Space)')
+    : tooFast && fresh ? 'Too fast! The ball skipped over the cup'
+    : strokes === 0 && fresh ? noteFor(hi) : null;
+  h.textContent = text ?? ''; h.hidden = !text;
 }
 
 // ---------- states ----------
 function loadHole(i: number) {
   hi = i; hole = HOLES[i]; segs = segments(hole); layout();
   ball = { x: hole.tee.x, y: hole.tee.y, vx: 0, vy: 0, moving: false };
-  lastRest = { ...hole.tee }; strokes = 0; holeT = 0; acc = 0; sinking = -1; trail.length = 0; drag = null;
+  lastRest = { ...hole.tee }; strokes = 0; tooFast = false; holeT = 0; acc = 0; sinking = -1; trail.length = 0; drag = null;
   aim = aimAtCup(); power = 0.5;
   hud(); hint();
   banner(`Hole ${i + 1}: ${hole.name}`);
@@ -370,7 +394,7 @@ click('continue-back', () => startRound(true, 1));
 click('practice-btn', openHoles);
 click('holes-back', openMenu);
 click('how-btn', () => show('how'));
-click('how-close', () => { save(`${KEY}.seenHow`, '1'); openMenu(); });
+click('how-close', openMenu);
 click('pause', pause);
 click('resume', resume);
 click('retry', () => { if (mode === 'round') { card = card.slice(0, hi - first()); } begin(hi); });
@@ -440,5 +464,5 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorke
 };
 
 resize();
-if (!load(`${KEY}.seenHow`)) { openMenu(); show('how'); } else openMenu();
+openMenu();
 requestAnimationFrame(frame);
