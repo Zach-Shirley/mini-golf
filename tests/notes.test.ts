@@ -10,6 +10,6 @@ describe('notes', () => {
     expect(new Set(lines).size).toBe(8);
   });
   it('notes are short enough for one line on a phone', () => {
-    for (let i = 0; i < HOLES.length; i++) expect((noteFor(i) ?? '').length).toBeLessThanOrEqual(55);
+    for (let i = 0; i < HOLES.length; i++) expect((noteFor(i) ?? '').length).toBeLessThanOrEqual(50);
   });
 });

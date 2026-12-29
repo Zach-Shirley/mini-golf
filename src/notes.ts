@@ -5,10 +5,10 @@ type Thing = 'bumper' | 'sand' | 'slope' | 'water' | 'spinner' | 'mound' | 'ice'
 const LINES: Record<Thing, string> = {
   bumper: 'Red bumpers bounce the ball away hard',
   sand: 'Sand slows the ball: go round it or hit harder',
-  slope: 'The arrows show which way the ground pushes the ball',
+  slope: 'The ground pushes the ball along the arrows',
   water: 'Water costs a stroke and puts the ball back',
   spinner: 'Wait for the blue bar to swing out of the way',
-  mound: 'The cup is on a hill: too soft and the ball rolls back',
+  mound: 'The cup is on a hill: too soft and it rolls back',
   ice: 'The ball hardly slows down on ice, so go gently',
   pipe: 'Roll into the dark hole and pop out by the arrow',
 };
