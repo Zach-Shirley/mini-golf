@@ -119,3 +119,5 @@ html, body { margin: 0; height: 100%; background: #0c2016; overflow: hidden; tou
 /* the hole picker shows a small map of each hole, three across on phones */
 .level em { display: none; }
 @media (max-width: 520px) { .level-grid { grid-template-columns: repeat(3, 1fr); gap: 7px; } .level { padding: 8px 4px; } .level span { font-size: 12.5px; line-height: 1.15; } .level .map { height: 104px; } }
+@media (min-width: 900px) and (min-height: 600px) { .hint { font-size: 18px; padding: 10px 20px; } }
+.btn[hidden] { display: none; }

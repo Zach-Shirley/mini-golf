@@ -331,7 +331,7 @@ function hud() {
   const tot = $('p-total');
   tot.hidden = mode !== 'round';
   const played = card.reduce((a, b) => a + b, 0), parSoFar = HOLES.slice(first(), first() + card.length).reduce((a, h) => a + h.par, 0), d = played - parSoFar;
-  $('h-total').textContent = d === 0 ? 'E' : d > 0 ? `+${d}` : String(d);
+  $('h-total').textContent = d === 0 ? 'Even' : d > 0 ? `+${d}` : String(d);
   tot.classList.toggle('under', d < 0); tot.classList.toggle('over', d > 0);
 }
 function banner(text: string) { const b = $('banner'); b.textContent = text; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show'); }
@@ -365,7 +365,8 @@ function begin(i: number) {
 }
 function showEnd(sunk: boolean) {
   state = 'end'; setPlaying(false); $('hud').hidden = true; $('hint').hidden = true; drag = null;
-  const card2 = $('end-card');
+  const card2 = $('end-card'), on = mode === 'round' && !course;   // the front nine leads on to the back nine
+  $('end-other').hidden = !on; $('end-other').classList.toggle('primary', on); $('end-primary').classList.toggle('primary', !on);
   if (mode === 'round') {
     const par = coursePar(course), holes = HOLES.slice(first(), first() + COURSE);
     const total = card.reduce((a, b) => a + b, 0), d = total - par, prev = prevBest, record = !prev || total < prev;
@@ -434,6 +435,7 @@ click('resume', resume);
 click('retry', () => { if (mode === 'round') { card = card.slice(0, hi - first()); } begin(hi); });
 click('quit', openMenu);
 click('end-primary', () => (mode === 'round' ? startRound(false) : practice(hi)));
+click('end-other', () => startRound(true, 1));   // carries on with a back nine left half played
 click('end-secondary', () => (mode === 'round' ? openMenu() : hi < HOLES.length - 1 ? practice(hi + 1) : openHoles()));
 click('music-btn', () => { setMusic(!getPrefs().music); syncToggles(); });
 click('sfx-btn', () => { setSfx(!getPrefs().sfx); syncToggles(); });
@@ -459,6 +461,7 @@ const endDrag = () => {
   if (d >= 14 && canShoot()) shoot(aim, power);
 };
 cv.addEventListener('pointerup', endDrag);
+
 cv.addEventListener('pointercancel', () => { drag = null; });
 
 const held = new Set<string>();
