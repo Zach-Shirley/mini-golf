@@ -50,6 +50,7 @@ html, body { margin: 0; height: 100%; background: #0c2016; overflow: hidden; tou
 .how { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; line-height: 1.4; }
 .level-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .level { font: inherit; color: var(--ink); cursor: pointer; border-radius: 16px; padding: 12px 8px; text-align: center; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.05); display: flex; flex-direction: column; gap: 3px; align-items: center; }
+.level .map { height: 92px; width: auto; }
 .level b { font-size: 20px; color: var(--warm); }
 .level span { font-size: 14px; font-weight: 700; }
 .level em { font-style: normal; font-size: 11px; color: var(--muted); }
@@ -115,3 +116,6 @@ html, body { margin: 0; height: 100%; background: #0c2016; overflow: hidden; tou
 /* longer notes wrap instead of running off a phone */
 .hint { width: max-content; max-width: calc(100% - 24px); white-space: normal; text-align: center; text-wrap: balance; }
 @media (max-height: 520px) { .hint { bottom: 34px; padding: 4px 14px; font-size: 13px; } }
+/* the hole picker shows a small map of each hole, three across on phones */
+.level em { display: none; }
+@media (max-width: 520px) { .level-grid { grid-template-columns: repeat(3, 1fr); gap: 7px; } .level { padding: 8px 4px; } .level span { font-size: 12.5px; line-height: 1.15; } .level .map { height: 104px; } }

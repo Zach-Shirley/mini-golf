@@ -3,10 +3,12 @@
 // slopes, a mound and a spinning bar. Hit the ball by choosing a direction and a power,
 // and sink it in as few strokes as you can.
 
+import { arc, blob, inPoly, lane, round, type P } from './shape.ts';
+
 export type V = { x: number; y: number };
 export type Seg = [number, number, number, number];
 export type Zone =
-  | { kind: 'sand' | 'water' | 'ice'; r: [number, number, number, number]; ax?: undefined; ay?: undefined }
+  | { kind: 'sand' | 'water' | 'ice'; r?: [number, number, number, number]; pts?: P[]; ax?: undefined; ay?: undefined }   // a rectangle, or any closed shape
   | { kind: 'slope'; r: [number, number, number, number]; ax: number; ay: number }
   | { kind: 'mound'; cx: number; cy: number; rad: number; s: number };
 export interface Bumper { x: number; y: number; r: number }
@@ -17,6 +19,7 @@ export interface Hole {
   name: string; par: number;
   outline: [number, number][];   // closed wall polygon
   walls?: Seg[];                  // extra walls inside
+  islands?: [number, number][][]; // closed walls with planting inside: the ball goes round
   bumpers?: Bumper[];
   zones?: Zone[];
   spinner?: Spinner;
@@ -36,28 +39,26 @@ export const SINK_SPEED = 175;      // faster than this and the ball lips out
 export const STEP = 1 / 240;
 const REST = 0.72;                  // wall bounce
 
-const rect = (x0: number, y0: number, x1: number, y1: number): [number, number][] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-
 export const HOLES: Hole[] = [
-  { name: 'Straight start', par: 2, outline: rect(120, 40, 260, 520), tee: { x: 190, y: 470 }, cup: { x: 190, y: 100 } },
-  { name: 'Corner', par: 3, outline: [[60, 540], [170, 540], [170, 200], [320, 200], [320, 60], [60, 60]], tee: { x: 115, y: 490 }, cup: { x: 270, y: 130 } },
-  { name: 'Bumper alley', par: 3, outline: rect(70, 40, 310, 540), bumpers: [{ x: 135, y: 300, r: 18 }, { x: 245, y: 300, r: 18 }, { x: 190, y: 210, r: 18 }], tee: { x: 190, y: 485 }, cup: { x: 190, y: 105 } },
-  { name: 'Sand trap', par: 3, outline: rect(70, 40, 310, 540), zones: [{ kind: 'sand', r: [70, 230, 250, 330] }, { kind: 'sand', r: [150, 80, 230, 95] }], tee: { x: 190, y: 490 }, cup: { x: 190, y: 120 } },
-  { name: 'The hill', par: 3, outline: rect(90, 40, 290, 540), zones: [{ kind: 'slope', r: [90, 220, 290, 380], ax: 0, ay: 150 }], tee: { x: 190, y: 490 }, cup: { x: 190, y: 105 } },
-  { name: 'Water crossing', par: 3, outline: rect(60, 40, 320, 540), zones: [{ kind: 'water', r: [60, 260, 160, 330] }, { kind: 'water', r: [220, 260, 320, 330] }], tee: { x: 110, y: 490 }, cup: { x: 260, y: 110 } },
-  { name: 'Zigzag', par: 3, outline: rect(60, 40, 320, 540), walls: [[60, 400, 235, 400], [145, 255, 320, 255]], tee: { x: 100, y: 490 }, cup: { x: 250, y: 115 } },
-  { name: 'Spinner gate', par: 3, outline: rect(90, 40, 290, 540), walls: [[90, 290, 160, 290], [220, 290, 290, 290]], spinner: { cx: 190, cy: 290, len: 30, speed: 1.5 }, tee: { x: 190, y: 490 }, cup: { x: 190, y: 110 } },
-  { name: 'Volcano', par: 3, outline: rect(50, 40, 330, 540), zones: [{ kind: 'mound', cx: 190, cy: 160, rad: 85, s: 230 }], bumpers: [{ x: 95, y: 330, r: 16 }, { x: 285, y: 330, r: 16 }], tee: { x: 190, y: 490 }, cup: { x: 190, y: 160 } },
+  { name: 'Straight start', par: 2, outline: round([[132, 525], [132, 215], [95, 165], [95, 42, 70], [285, 42, 70], [285, 165], [248, 215], [248, 525]], 45), tee: { x: 190, y: 470 }, cup: { x: 190, y: 105 } },
+  { name: 'Corner', par: 3, outline: round([[60, 540], [60, 60, 150], [325, 60, 60], [325, 205, 60], [175, 205, 25], [175, 540]], 35), tee: { x: 117, y: 490 }, cup: { x: 270, y: 132 } },
+  { name: 'Bumper alley', par: 3, outline: round([[125, 542], [125, 455], [55, 380], [55, 185], [120, 115], [120, 40], [260, 40], [260, 115], [325, 185], [325, 380], [255, 455], [255, 542]], 40), bumpers: [{ x: 125, y: 300, r: 18 }, { x: 255, y: 300, r: 18 }, { x: 190, y: 210, r: 18 }], tee: { x: 190, y: 490 }, cup: { x: 190, y: 92 } },
+  { name: 'Sand trap', par: 3, outline: round([[110, 542], [65, 440], [60, 300], [95, 215], [65, 120], [120, 42], [265, 42], [320, 130], [292, 225], [322, 330], [305, 450], [265, 542]], 70), zones: [{ kind: 'sand', pts: blob(155, 285, 78, 44, 0.16, 1) }, { kind: 'sand', pts: blob(190, 72, 44, 13, 0.1) }], tee: { x: 190, y: 490 }, cup: { x: 190, y: 120 } },
+  { name: 'The hill', par: 3, outline: round([[80, 542], [80, 405], [128, 378], [128, 222], [72, 185], [72, 42], [308, 42], [308, 185], [252, 222], [252, 378], [300, 405], [300, 542]], 50), zones: [{ kind: 'slope', r: [72, 222, 308, 378], ax: 0, ay: 150 }], tee: { x: 190, y: 490 }, cup: { x: 190, y: 108 } },
+  { name: 'Water crossing', par: 3, outline: round([[50, 542], [50, 310], [115, 215], [115, 45], [330, 45], [330, 290], [265, 375], [265, 542]], 60), zones: [{ kind: 'water', pts: blob(105, 300, 52, 40, 0.14, 2) }, { kind: 'water', pts: blob(280, 290, 48, 42, 0.14, 0.5) }], tee: { x: 115, y: 490 }, cup: { x: 258, y: 112 } },
+  { name: 'Zigzag', par: 3, outline: lane([[115, 545], [115, 410], [262, 280], [118, 160], [285, 88]], 94, 26), tee: { x: 115, y: 495 }, cup: { x: 258, y: 100 } },
+  { name: 'Spinner gate', par: 3, outline: [...arc(190, 418, 122, -68, 248), ...arc(190, 162, 122, 112, 428)], spinner: { cx: 190, cy: 290, len: 32, speed: 1.5 }, tee: { x: 190, y: 480 }, cup: { x: 190, y: 120 } },
+  { name: 'Volcano', par: 3, outline: [[122, 542], ...arc(190, 172, 132, 121, 419), [258, 542]], zones: [{ kind: 'mound', cx: 190, cy: 160, rad: 85, s: 230 }], bumpers: [{ x: 128, y: 365, r: 16 }, { x: 252, y: 365, r: 16 }], tee: { x: 190, y: 490 }, cup: { x: 190, y: 160 } },
   // the back nine: ice that barely slows the ball, and pipes that carry it somewhere else
-  { name: 'Ice rink', par: 3, outline: rect(80, 40, 300, 540), zones: [{ kind: 'ice', r: [80, 160, 300, 400] }], tee: { x: 190, y: 490 }, cup: { x: 190, y: 105 } },
-  { name: 'Slippery slope', par: 3, outline: rect(90, 40, 290, 540), zones: [{ kind: 'ice', r: [90, 200, 290, 400] }, { kind: 'slope', r: [90, 200, 290, 400], ax: 90, ay: 0 }], tee: { x: 190, y: 490 }, cup: { x: 150, y: 110 } },
-  { name: 'Dogleg', par: 3, outline: [[210, 540], [320, 540], [320, 60], [60, 60], [60, 200], [210, 200]], zones: [{ kind: 'sand', r: [210, 200, 320, 250] }], tee: { x: 265, y: 490 }, cup: { x: 110, y: 130 } },
-  { name: 'Down the pipe', par: 3, outline: rect(60, 40, 320, 540), walls: [[60, 290, 320, 290]], pipes: [{ a: { x: 110, y: 345 }, b: { x: 270, y: 235 }, dir: [0, -1] }], tee: { x: 230, y: 490 }, cup: { x: 150, y: 110 } },
-  { name: 'Spin cycle', par: 3, outline: rect(90, 40, 290, 540), zones: [{ kind: 'ice', r: [90, 330, 290, 450] }], walls: [[90, 290, 160, 290], [220, 290, 290, 290]], spinner: { cx: 190, cy: 290, len: 30, speed: 2 }, tee: { x: 190, y: 495 }, cup: { x: 190, y: 110 } },
-  { name: 'Pipe or putt', par: 3, outline: rect(60, 40, 320, 540), walls: [[60, 300, 250, 300]], bumpers: [{ x: 285, y: 250, r: 15 }], pipes: [{ a: { x: 105, y: 350 }, b: { x: 110, y: 250 }, dir: [1, -1] }], tee: { x: 190, y: 495 }, cup: { x: 260, y: 105 } },
-  { name: 'Frozen pond', par: 3, outline: rect(60, 40, 320, 540), zones: [{ kind: 'water', r: [60, 250, 150, 330] }, { kind: 'water', r: [230, 250, 320, 330] }, { kind: 'ice', r: [150, 250, 230, 330] }], tee: { x: 110, y: 490 }, cup: { x: 260, y: 110 } },
-  { name: 'Bumper rink', par: 3, outline: rect(60, 40, 320, 540), zones: [{ kind: 'ice', r: [60, 150, 320, 430] }], bumpers: [{ x: 120, y: 360, r: 16 }, { x: 260, y: 360, r: 16 }, { x: 190, y: 270, r: 18 }, { x: 110, y: 200, r: 14 }, { x: 270, y: 200, r: 14 }], tee: { x: 190, y: 495 }, cup: { x: 190, y: 100 } },
-  { name: 'Summit', par: 4, outline: rect(50, 40, 330, 540), walls: [[50, 330, 250, 330]], zones: [{ kind: 'mound', cx: 190, cy: 150, rad: 80, s: 230 }, { kind: 'water', r: [250, 380, 330, 430] }, { kind: 'ice', r: [50, 380, 250, 430] }], pipes: [{ a: { x: 95, y: 455 }, b: { x: 290, y: 290 }, dir: [-1, -1] }], tee: { x: 160, y: 495 }, cup: { x: 190, y: 150 } },
+  { name: 'Ice rink', par: 3, outline: round([[125, 542], [125, 455], [55, 425, 90], [55, 140, 90], [125, 112], [125, 42], [255, 42], [255, 112], [325, 140, 90], [325, 425, 90], [255, 455], [255, 542]], 30), zones: [{ kind: 'ice', pts: blob(190, 280, 112, 126, 0) }], tee: { x: 190, y: 495 }, cup: { x: 190, y: 92 } },
+  { name: 'Slippery slope', par: 3, outline: lane([[140, 545], [140, 400], [235, 220], [235, 42]], 150, 55), zones: [{ kind: 'ice', r: [50, 210, 330, 400] }, { kind: 'slope', r: [50, 210, 330, 400], ax: 90, ay: 0 }], tee: { x: 140, y: 490 }, cup: { x: 205, y: 105 } },
+  { name: 'Dogleg', par: 3, outline: lane([[258, 545], [258, 300], [118, 165], [118, 42]], 124, 50), zones: [{ kind: 'sand', pts: blob(238, 268, 52, 30, 0.12, 1) }], tee: { x: 258, y: 490 }, cup: { x: 118, y: 100 } },
+  { name: 'Down the pipe', par: 3, outline: round([[55, 542], [55, 360], [115, 292, 14], [55, 225], [55, 95], [122, 42], [190, 82, 24], [258, 42], [325, 95], [325, 225], [265, 292, 14], [325, 360], [325, 542]], 48), walls: [[113, 292, 267, 292]], pipes: [{ a: { x: 112, y: 375 }, b: { x: 262, y: 225 }, dir: [0, -1] }], tee: { x: 232, y: 490 }, cup: { x: 132, y: 118 } },
+  { name: 'Spin cycle', par: 3, outline: [[248, 542], ...arc(190, 285, 132, 64, -64), ...round([[248, 42], [132, 42]], 0), ...arc(190, 285, 132, 244, 116), [132, 542]], zones: [{ kind: 'ice', pts: blob(190, 350, 112, 52, 0) }], walls: [[58, 285, 145, 285], [235, 285, 322, 285]], spinner: { cx: 190, cy: 285, len: 38, speed: 2 }, tee: { x: 190, y: 495 }, cup: { x: 190, y: 98 } },
+  { name: 'Pipe or putt', par: 3, outline: round([[55, 542], [55, 42], [325, 42], [325, 542]], 110), islands: [round([[128, 385], [128, 215], [238, 215], [238, 385]], 40)], walls: [[55, 300, 128, 300]], bumpers: [{ x: 262, y: 175, r: 14 }], pipes: [{ a: { x: 92, y: 350 }, b: { x: 92, y: 250 }, dir: [0.5, -1] }], tee: { x: 190, y: 490 }, cup: { x: 205, y: 108 } },
+  { name: 'Frozen pond', par: 3, outline: round([[60, 542], [48, 400], [88, 290], [48, 180], [80, 42], [300, 42], [332, 180], [292, 290], [332, 400], [320, 542]], 60), zones: [{ kind: 'water', pts: blob(112, 290, 44, 48, 0.12, 1) }, { kind: 'water', pts: blob(268, 290, 44, 48, 0.12, 2.5) }, { kind: 'ice', pts: blob(190, 290, 36, 62, 0.06) }], tee: { x: 120, y: 490 }, cup: { x: 255, y: 110 } },
+  { name: 'Bumper rink', par: 3, outline: round([[130, 545], [52, 410], [52, 170], [130, 38], [250, 38], [328, 170], [328, 410], [250, 545]], 16), zones: [{ kind: 'ice', pts: blob(190, 290, 118, 135, 0) }], bumpers: [{ x: 120, y: 360, r: 16 }, { x: 260, y: 360, r: 16 }, { x: 190, y: 270, r: 18 }, { x: 110, y: 200, r: 14 }, { x: 270, y: 200, r: 14 }], tee: { x: 190, y: 495 }, cup: { x: 190, y: 100 } },
+  { name: 'Summit', par: 4, outline: round([[48, 542], [48, 368], [232, 352, 12], [232, 318, 12], [105, 300], [48, 225], [48, 100], [115, 40], [265, 40], [332, 100], [332, 542]], 60), zones: [{ kind: 'mound', cx: 190, cy: 150, rad: 80, s: 230 }, { kind: 'water', pts: blob(292, 405, 34, 24, 0.1) }, { kind: 'ice', pts: blob(150, 412, 88, 26, 0.05) }], pipes: [{ a: { x: 92, y: 462 }, b: { x: 288, y: 285 }, dir: [-1, -1] }], tee: { x: 165, y: 502 }, cup: { x: 190, y: 150 } },
 ];
 export const COURSE = 9;           // holes 1-9 are the front nine, 10-18 the back nine
 export const courseHoles = (c: number) => HOLES.slice(c * COURSE, c * COURSE + COURSE);
@@ -66,8 +67,7 @@ export const TOTAL_PAR = coursePar(0);
 
 export function segments(h: Hole): Seg[] {
   const s: Seg[] = [];
-  const o = h.outline;
-  for (let i = 0; i < o.length; i++) { const a = o[i], b = o[(i + 1) % o.length]; s.push([a[0], a[1], b[0], b[1]]); }
+  for (const o of [h.outline, ...(h.islands || [])]) for (let i = 0; i < o.length; i++) { const a = o[i], b = o[(i + 1) % o.length]; if (a[0] !== b[0] || a[1] !== b[1]) s.push([a[0], a[1], b[0], b[1]]); }
   return s.concat(h.walls || []);
 }
 export function spinnerSeg(sp: Spinner, t: number): Seg {
@@ -78,15 +78,16 @@ export function bounds(h: Hole) {
   const xs = h.outline.map(p => p[0]), ys = h.outline.map(p => p[1]);
   return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
 }
+const boxes = new WeakMap<P[], [number, number, number, number]>();
+/** Is a point in a drawn shape? The box round it is checked first, which settles most cases. */
+function inShape(pts: P[], p: V) {
+  let b = boxes.get(pts);
+  if (!b) { const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]); boxes.set(pts, b = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]); }
+  return inRect(p, b) && inPoly(pts, p.x, p.y);
+}
 const inRect = (p: V, r: number[]) => p.x >= r[0] && p.x <= r[2] && p.y >= r[1] && p.y <= r[3];
 export function inside(h: Hole, p: V) {
-  // point in polygon (ray cast)
-  let c = false; const o = h.outline;
-  for (let i = 0, j = o.length - 1; i < o.length; j = i++) {
-    const [xi, yi] = o[i], [xj, yj] = o[j];
-    if ((yi > p.y) !== (yj > p.y) && p.x < ((xj - xi) * (p.y - yi)) / (yj - yi) + xi) c = !c;
-  }
-  return c;
+  return inPoly(h.outline, p.x, p.y) && !(h.islands || []).some(o => inPoly(o, p.x, p.y));
 }
 export function zoneAt(h: Hole, p: V) {
   let sand = false, water = false, ice = false, ax = 0, ay = 0;
@@ -94,7 +95,7 @@ export function zoneAt(h: Hole, p: V) {
     if (z.kind === 'mound') {
       const dx = p.x - z.cx, dy = p.y - z.cy, d = Math.hypot(dx, dy);
       if (d < z.rad && d > CUP_R + 2) { const k = z.s * (1 - d / z.rad * 0.4) / d; ax += dx * k; ay += dy * k; }
-    } else if (inRect(p, z.r)) {
+    } else if (z.r ? inRect(p, z.r) : z.kind !== 'slope' && z.pts ? inShape(z.pts, p) : false) {
       if (z.kind === 'sand') sand = true;
       else if (z.kind === 'water') water = true;
       else if (z.kind === 'ice') ice = true;
@@ -122,6 +123,7 @@ export function stepBall(h: Hole, segs: Seg[], b: Ball, t: number, events?: (e: 
   const rad = BALL_R + WALL_T / 2;
   for (let n = 0; n < all.length; n++) {
     const [x0, y0, x1, y1] = all[n];
+    if ((b.x < x0 - rad && b.x < x1 - rad) || (b.x > x0 + rad && b.x > x1 + rad) || (b.y < y0 - rad && b.y < y1 - rad) || (b.y > y0 + rad && b.y > y1 + rad)) continue;   // nowhere near
     const dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy;
     const u = Math.max(0, Math.min(1, ((b.x - x0) * dx + (b.y - y0) * dy) / (L2 || 1)));
     const px = x0 + dx * u, py = y0 + dy * u;

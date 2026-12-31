@@ -1,8 +1,10 @@
 import './style.css';
-import { BALL_R, COURSE, CUP_R, HOLES, MAX_SPEED, MAX_STROKES, PIPE_R, STEP, WALL_T, coursePar, bestShot, bounds, inside, scoreName, segments, spinnerSeg, stepBall, type Ball, type Hole, type Seg } from './engine';
+import { BALL_R, COURSE, CUP_R, HOLES, MAX_SPEED, MAX_STROKES, PIPE_R, STEP, WALL_T, coursePar, bestShot, bounds, inside, scoreName, segments, spinnerSeg, stepBall, type Ball, type Hole, type Seg, type Zone } from './engine';
 import { getPrefs, setMusic, setPlaying, setSfx, sfx, unlock } from './audio';
 import { noteFor } from './notes';
+import { drawPlants, plants } from './scenery';
 import { forget, load, save } from './storage';
+import { inPoly } from './shape.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const cv = $<HTMLCanvasElement>('scene');
@@ -70,42 +72,63 @@ addEventListener('resize', resize);
 const dragMax = () => Math.max(110, Math.min(W, H) * 0.3);
 
 // ---------- drawing ----------
+function zoneBox(z: Exclude<Zone, { kind: 'mound' }>): [number, number, number, number] {
+  if (z.r) return z.r;
+  const pts = (z.kind !== 'slope' && z.pts) || [], xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round) as [number, number, number, number];
+}
+function zonePath(z: Exclude<Zone, { kind: 'mound' }>, r: number) {
+  if (z.kind !== 'slope' && z.pts) return poly(z.pts);
+  const [x0, y0, x1, y1] = zoneBox(z); roundRect(x0, y0, x1 - x0, y1 - y0, r);
+}
 function poly(pts: [number, number][]) { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); }
 function draw() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.fillStyle = '#0c2016'; g.fillRect(0, 0, W, H);
-  // little leaf pattern in the background
-  g.fillStyle = 'rgba(80, 160, 90, 0.08)';
-  for (let i = 0; i < 70; i++) { const x = (i * 137.5) % W, y = (i * 91.3) % H; g.beginPath(); g.ellipse(x, y, 10, 4, i, 0, 7); g.fill(); }
+  const cold = hi >= COURSE;
+  g.fillStyle = cold ? '#16303c' : '#12301f'; g.fillRect(0, 0, W, H);
   g.translate(vcx, vcy); if (rot) g.rotate(Math.PI / 2); g.scale(K, K); g.translate(-bcx, -bcy);
   const b = bounds(hole);
+  drawPlants(g, plants(hole, hi));
   // grass with stripes
   g.save(); poly(hole.outline); g.clip();
   g.fillStyle = '#3fae5a'; g.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
   g.fillStyle = '#46b862';
   for (let y = b.y0; y < b.y1; y += 40) g.fillRect(b.x0, y, b.x1 - b.x0, 20);
+  g.strokeStyle = 'rgba(16, 84, 44, 0.32)'; g.lineWidth = 30; poly(hole.outline); g.stroke();   // longer grass round the edge
   for (const z of hole.zones || []) {
     if (z.kind === 'mound') {
       const gr = g.createRadialGradient(z.cx, z.cy, 0, z.cx, z.cy, z.rad);
       gr.addColorStop(0, 'rgba(190,255,170,0.55)'); gr.addColorStop(1, 'rgba(190,255,170,0)');
       g.fillStyle = gr; g.beginPath(); g.arc(z.cx, z.cy, z.rad, 0, 7); g.fill();
+      g.strokeStyle = 'rgba(20,90,40,0.35)'; g.lineWidth = 2;
+      for (const k of [0.98, 0.7, 0.42]) { g.beginPath(); g.arc(z.cx, z.cy, z.rad * k, 0, 7); g.stroke(); }
       g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 2;
       for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4 + clock * 0.2, r0 = z.rad * 0.45 + ((clock * 18) % 20); chevron(z.cx + Math.cos(a) * r0, z.cy + Math.sin(a) * r0, Math.cos(a), Math.sin(a)); }
       continue;
     }
-    const [x0, y0, x1, y1] = z.r;
+    const [x0, y0, x1, y1] = zoneBox(z);
     if (z.kind === 'sand') {
-      g.fillStyle = '#e9d59a'; roundRect(x0, y0, x1 - x0, y1 - y0, 14); g.fill();
+      g.save(); zonePath(z, 14); g.fillStyle = '#e9d59a'; g.fill(); g.clip();
+      g.strokeStyle = 'rgba(150,108,50,0.45)'; g.lineWidth = 7; zonePath(z, 14); g.stroke();
       g.fillStyle = 'rgba(160,120,60,0.35)';
       for (let i = 0; i < (x1 - x0) * (y1 - y0) / 140; i++) g.fillRect(x0 + ((i * 37) % (x1 - x0)), y0 + ((i * 53) % (y1 - y0)), 2, 2);
+      g.restore();
     } else if (z.kind === 'ice') {
-      g.fillStyle = '#cfefff'; roundRect(x0, y0, x1 - x0, y1 - y0, 12); g.fill();
+      g.save(); zonePath(z, 12); g.fillStyle = '#cfefff'; g.fill(); g.clip();
+      g.strokeStyle = 'rgba(120,180,215,0.6)'; g.lineWidth = 6; zonePath(z, 12); g.stroke();
       g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 1.5;
       for (let i = 0; i < (x1 - x0) * (y1 - y0) / 2600; i++) { const sx = x0 + 10 + ((i * 47) % (x1 - x0 - 20)), sy = y0 + 10 + ((i * 71) % (y1 - y0 - 20)); g.beginPath(); g.moveTo(sx, sy); g.lineTo(sx + 9, sy - 6); g.lineTo(sx + 14, sy - 3); g.stroke(); }
+      g.restore();
     } else if (z.kind === 'water') {
-      g.fillStyle = '#2f86d0'; roundRect(x0, y0, x1 - x0, y1 - y0, 10); g.fill();
+      g.strokeStyle = '#d9c98f'; g.lineWidth = 7; zonePath(z, 10); g.stroke();
+      g.save(); zonePath(z, 10); g.fillStyle = '#2f86d0'; g.fill(); g.clip();
       g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 2;
       for (let y = y0 + 12; y < y1 - 6; y += 16) { g.beginPath(); for (let x = x0 + 6; x <= x1 - 6; x += 4) g.lineTo(x, y + Math.sin(x * 0.12 + clock * 3) * 2.5); g.stroke(); }
+      if (!cold) for (const [px, py, pr] of [[0.36, 0.38, 7], [0.55, 0.62, 5.5]]) {   // lily pads
+        const lx = x0 + (x1 - x0) * px, ly = y0 + (y1 - y0) * py + Math.sin(clock * 1.5 + px * 9);
+        g.fillStyle = '#4fae62'; g.beginPath(); g.moveTo(lx, ly); g.arc(lx, ly, pr, 0.5, 6); g.fill();
+      }
+      g.restore();
     } else {
       g.fillStyle = 'rgba(20, 80, 30, 0.25)'; g.fillRect(x0, y0, x1 - x0, y1 - y0);
       const zx = z.ax ?? 0, zy = z.ay ?? 0, len = Math.hypot(zx, zy) || 1, dx = zx / len, dy = zy / len;
@@ -115,6 +138,8 @@ function draw() {
     }
   }
   g.restore();
+  for (const o of hole.islands || []) { poly(o); g.fillStyle = cold ? '#1d3d4a' : '#1a4229'; g.fill(); }
+  if (hole.islands) drawPlants(g, plants(hole, hi).filter(p => hole.islands!.some(o => inPoly(o, p.x, p.y))));
   // pipes: a dark mouth where the ball goes in, a rim and arrow where it comes out
   for (const p of hole.pipes || []) {
     g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath(); g.arc(p.a.x, p.a.y + 3, PIPE_R + 4, 0, 7); g.fill();
@@ -144,6 +169,7 @@ function draw() {
   const drawWalls = (color: string, w: number, dy: number) => {
     g.strokeStyle = color; g.lineWidth = w;
     poly(hole.outline.map(([x, y]) => [x, y + dy] as [number, number])); g.stroke();
+    for (const o of hole.islands || []) { poly(o.map(([x, y]) => [x, y + dy] as [number, number])); g.stroke(); }
     for (const [x0, y0, x1, y1] of hole.walls || []) { g.beginPath(); g.moveTo(x0, y0 + dy); g.lineTo(x1, y1 + dy); g.stroke(); }
   };
   drawWalls('rgba(0,0,0,0.25)', WALL_T, 3);
@@ -379,9 +405,17 @@ function openMenu() {
   $('records').textContent = bests.length ? bests.join(' · ') : hb ? `${hb} holes practised` : '';
   syncToggles(); show('menu');
 }
+/** A small map of a hole for the picker. */
+function miniMap(h: Hole) {
+  const path = (o: [number, number][]) => `M${o.map(p => p.map(Math.round).join(' ')).join('L')}Z`, col: Record<string, string> = { sand: '#e9d59a', water: '#3f97e0', ice: '#cfefff', slope: '#2f8a48' };
+  const id = `m${HOLES.indexOf(h)}`;
+  const zones = (h.zones || []).map(z => z.kind === 'mound' ? `<circle cx="${z.cx}" cy="${z.cy}" r="${z.rad}" fill="#8ed68a"/>` : z.r ? `<rect x="${z.r[0]}" y="${z.r[1]}" width="${z.r[2] - z.r[0]}" height="${z.r[3] - z.r[1]}" fill="${col[z.kind]}"/>` : `<path d="${path((z.kind !== 'slope' && z.pts) || [])}" fill="${col[z.kind]}"/>`).join('');
+  const walls = [...(h.walls || []).map(w => `M${w[0]} ${w[1]}L${w[2]} ${w[3]}`), ...(h.islands || []).map(path)].join('');
+  return `<svg class="map" viewBox="36 28 308 528" aria-hidden="true"><clipPath id="${id}"><path d="${path(h.outline)}"/></clipPath><path d="${path(h.outline)}" fill="#46b862"/><g clip-path="url(#${id})">${zones}</g><path d="${path(h.outline)}${walls}" fill="none" stroke="#c08a58" stroke-width="13" stroke-linejoin="round"/>${(h.bumpers || []).map(p => `<circle cx="${p.x}" cy="${p.y}" r="${p.r}" fill="#e8443a"/>`).join('')}<circle cx="${h.cup.x}" cy="${h.cup.y}" r="17" fill="#0a1a10"/><circle cx="${h.tee.x}" cy="${h.tee.y}" r="14" fill="#fff"/></svg>`;
+}
 function openHoles() {
   const hb = store.holeBest;
-  $('hole-grid').innerHTML = HOLES.map((h, i) => `${i % COURSE ? '' : `<h3 class="nine">${i ? 'Back nine' : 'Front nine'}</h3>`}<button class="level" type="button" data-i="${i}"><b>${i + 1}</b><span>${h.name}</span><em>par ${h.par}</em><span class="best">${hb[i] ? `best ${hb[i]}` : '—'}</span></button>`).join('');
+  $('hole-grid').innerHTML = HOLES.map((h, i) => `${i % COURSE ? '' : `<h3 class="nine">${i ? 'Back nine' : 'Front nine'}</h3>`}<button class="level" type="button" data-i="${i}">${miniMap(h)}<b>${i + 1}</b><span>${h.name}</span><em>par ${h.par}</em><span class="best">${hb[i] ? `best ${hb[i]}` : '—'}</span></button>`).join('');
   $('hole-grid').querySelectorAll<HTMLButtonElement>('.level').forEach(b => b.addEventListener('click', () => { unlock(); sfx('click'); practice(Number(b.dataset.i)); }));
   show('holes');
 }

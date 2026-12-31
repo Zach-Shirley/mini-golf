@@ -2,7 +2,7 @@
 
 **Status: Finished (v1.1, December 2026).** Playable on desktop and phones, installable, plays offline.
 
-A top-down mini golf game with eighteen holes: a front nine and a back nine. Pull back from the ball, aim and putt it into the cup in as few strokes as you can. The holes have bumpers, sand, water, a hill, a mound and a spinning gate, and the back nine adds slick ice and pipes that carry the ball across the course. A computer golfer checks that every hole can be finished within par.
+A top-down mini golf game with eighteen holes, each with its own shape: a front nine through a meadow and a back nine in the snow. Pull back from the ball, aim and putt it into the cup in as few strokes as you can. The holes have bumpers, sand, water, a hill, a mound and a spinning gate, and the back nine adds slick ice and pipes that carry the ball across the course. A computer golfer checks that every hole can be finished within par.
 
 **Play:** https://zach-shirley.github.io/mini-golf/
 
@@ -34,7 +34,7 @@ On Git Bash for Windows, set `MSYS_NO_PATHCONV=1` before passing `BASE_PATH`. Wh
 Vite and TypeScript with no runtime dependencies, drawn on a 2D canvas.
 
 - `src/engine.ts` holds the holes and the physics.
-  - A hole is a wall outline plus optional inner walls, bumpers, zones (sand, water, slopes, a mound) and a spinning bar.
+  - A hole is a wall outline plus optional inner walls, islands, bumpers, zones (sand, water, slopes, a mound) and a spinning bar. `src/shape.ts` makes the curves: rounded corners, arcs, bending lanes, and soft ovals for ponds and bunkers. `src/scenery.ts` plants the trees and flowers around the course.
   - The ball steps at a fixed 240 times a second, with rolling friction, bounces off walls, extra kick from bumpers, and the spinning bar's own motion.
   - It drops into the cup only when it's slow enough.
 - `simulate` plays out a whole shot. The bot golfer (`bestShot`) tries 180 directions × 11 powers and takes the shot that ends nearest the cup, measured as walking distance around the walls on a grid.
@@ -44,7 +44,7 @@ All music and sound effects are synthesised in code with Web Audio (`src/audio.t
 
 ## Verification
 
-- `npm test` (34 tests, one of them for each hole):
+- `npm test` (38 tests, one of them for each hole):
   - every hole has its tee and cup inside the walls;
   - a gentle straight putt drops in, and a very hard one rolls over the cup;
   - the ball bounces off walls and stays inside;

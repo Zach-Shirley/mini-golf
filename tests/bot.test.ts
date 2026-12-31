@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
 import { HOLES, botPlay, rng } from '../src/engine';
+
+// A breath between holes, so the test runner can report progress during the long sums.
+afterEach(() => new Promise(r => setTimeout(r, 20)));
 
 // The bot aims perfectly, so it shows every hole can be finished within par.
 describe('every hole is playable within par', () => {
